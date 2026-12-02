@@ -1,6 +1,7 @@
 package main
 
 import (
+	"strings"
 	"testing"
 
 	"transreader-go/modules/desktop"
@@ -60,13 +61,25 @@ func TestEnglishRatio(t *testing.T) {
 // interface leaves the rest to the real module, unused here.
 type fakeDesktop struct {
 	desktop.System
-	copied string
-	calls  int
+	copied    string
+	calls     int
+	app       desktop.App
+	text      desktop.Text
+	textErr   error
+	mouseDown bool
 }
 
 func (f *fakeDesktop) CopySelection(pid int) (string, error) {
 	f.calls++
 	return f.copied, nil
+}
+
+func (f *fakeDesktop) FocusedApp() (desktop.App, error) { return f.app, nil }
+func (f *fakeDesktop) MouseDown() bool                  { return f.mouseDown }
+func (f *fakeDesktop) DocumentURL(int) string           { return "" }
+
+func (f *fakeDesktop) FocusedTarget(int) (desktop.Target, error) {
+	return fakeTarget{text: f.text, err: f.textErr}, nil
 }
 
 type fakeTarget struct {
@@ -133,5 +146,49 @@ func TestReadSelectionIgnoresToolbar(t *testing.T) {
 	}
 	if sys.calls != 0 {
 		t.Errorf("copied %d times from the address bar, want 0", sys.calls)
+	}
+}
+
+// TestLatestIsMatchesNewestResult reports whether the newest result is the
+// same text, ignoring extra whitespace.
+func TestLatestIsMatchesNewestResult(t *testing.T) {
+	a := newApp(loadConfig())
+	a.items = []*item{{Text: "Hello   world"}}
+	m := &monitor{app: a}
+
+	if !m.latestIs("Hello world") {
+		t.Error("the newest result is the same text, want a duplicate")
+	}
+	if m.latestIs("Another sentence") {
+		t.Error("a different text is not a duplicate")
+	}
+	m.app.items = nil
+	if m.latestIs("Hello world") {
+		t.Error("no results means nothing to compare")
+	}
+}
+
+// TestPollSkipsLatestText keeps an unchanged selection from translating again:
+// the newest result in the window already holds exactly what is selected.
+func TestPollSkipsLatestText(t *testing.T) {
+	a := newApp(loadConfig())
+	a.cfg.ClipboardTranslateEnabled = false
+	a.items = []*item{{Text: "hello world"}}
+
+	sys := &fakeDesktop{
+		app:  desktop.App{PID: 1, Name: "Safari"},
+		text: desktop.Text{Value: "hello world", Role: "AXWebArea"},
+	}
+	m := newMonitor(a, sys)
+	m.lastApp = "Safari" // the first poll after a switch only records the app
+
+	m.poll()
+
+	if len(a.items) != 1 {
+		t.Fatalf("items = %d, want the duplicate not added", len(a.items))
+	}
+	_, _, _, decision := m.lastSeen()
+	if !strings.Contains(decision, "同一段文字") {
+		t.Errorf("decision = %q, want a duplicate decision", decision)
 	}
 }

@@ -26,11 +26,10 @@ type monitor struct {
 	mu            sync.Mutex
 	lastApp       string
 	lastURL       string
-	fired         string
+	fired         string // the text handed over last; an unchanged selection stays put
 	wasDown       bool
 	downAt        time.Time
 	lastUp        time.Time
-	stick         bool // a gesture just ended, so the same text may fire again
 	gestureAt     time.Time
 	lastClipboard string
 	lastSeenApp   string
@@ -87,14 +86,13 @@ func (m *monitor) loop(stop chan struct{}) {
 	gestureTicker := time.NewTicker(20 * time.Millisecond)
 	defer gestureTicker.Stop()
 
-	gesture := make(chan struct{}, 1)
 	go func() {
 		for {
 			select {
 			case <-stop:
 				return
 			case <-gestureTicker.C:
-				m.watchMouse(gesture)
+				m.watchMouse()
 			}
 		}
 	}()
@@ -103,17 +101,15 @@ func (m *monitor) loop(stop chan struct{}) {
 		select {
 		case <-stop:
 			return
-		case <-gesture:
-			m.stick = true
 		case <-ticker.C:
 			m.poll()
 		}
 	}
 }
 
-// watchMouse reports a selection gesture: a drag held long enough, or a
+// watchMouse records a selection gesture: a drag held long enough, or a
 // second click quickly after the first, which selects a word or a paragraph.
-func (m *monitor) watchMouse(out chan<- struct{}) {
+func (m *monitor) watchMouse() {
 	down := m.desktop.MouseDown()
 	now := time.Now()
 	m.mu.Lock()
@@ -136,10 +132,6 @@ func (m *monitor) watchMouse(out chan<- struct{}) {
 			m.mu.Lock()
 			m.gestureAt = now
 			m.mu.Unlock()
-			select {
-			case out <- struct{}{}:
-			default:
-			}
 		}
 	}
 }
@@ -189,11 +181,7 @@ func (m *monitor) poll() {
 	m.mu.Lock()
 	switched := app.Name != m.lastApp
 	m.lastApp = app.Name
-	stick := m.stick
-	m.stick = false
 	if switched {
-		m.fired = ""
-	} else if stick {
 		m.fired = ""
 	}
 	fired := m.fired
@@ -235,7 +223,7 @@ func (m *monitor) poll() {
 		m.note(app.Name, text, "太短")
 		return
 	}
-	if text == fired {
+	if text == fired || m.latestIs(text) {
 		m.note(app.Name, text, "同一段文字，已处理过")
 		return
 	}
@@ -287,6 +275,22 @@ func (m *monitor) poll() {
 	it := m.app.enqueue(text, "selection")
 	m.app.noteSource(it, app.Name, m.lastURL)
 	m.app.watchForCopy(it, text)
+}
+
+// latestIs reports whether the newest result in the window is this same text.
+// A poll can see an unchanged selection after an app switch reset what the
+// monitor fired, or after the translation came from somewhere else; either way
+// there is nothing new to translate.
+func (m *monitor) latestIs(text string) bool {
+	if m.app == nil {
+		return false
+	}
+	m.app.mu.Lock()
+	defer m.app.mu.Unlock()
+	if len(m.app.items) == 0 {
+		return false
+	}
+	return normalizeSpace(m.app.items[0].Text) == normalizeSpace(text)
 }
 
 // readSelection reads the focused element's selection, falling back to the
