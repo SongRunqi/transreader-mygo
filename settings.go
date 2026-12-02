@@ -1,8 +1,11 @@
 package main
 
 import (
+	"fmt"
 	"strings"
 
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/plugins/updater"
 	"github.com/egoist/mygo/ui"
 
 	"transreader-go/modules/desktop"
@@ -26,11 +29,21 @@ type settingsState struct {
 	ProxyPort      float64
 	ProxyUser      string
 	ProxyPass      string
+	Shortcuts      []shortcutSetting
+	AutoUpdate     bool
 	Dirty          bool
+}
+
+// shortcutSetting is one row of the settings page's shortcut list.
+type shortcutSetting struct {
+	Action string
+	Label  string
+	Accel  string
 }
 
 // showSettings brings the settings tab up in the main window.
 func (a *app) showSettings() {
+	a.stopRecording()
 	a.settingsForm = a.formFromConfig()
 	a.tab = tabSettings
 	a.focusWindow()
@@ -50,6 +63,14 @@ func (a *app) formFromConfig() settingsState {
 	if interval <= 0 {
 		interval = 0.5
 	}
+	shortcuts := make([]shortcutSetting, 0, len(shortcutSettings))
+	for _, sc := range shortcutSettings {
+		shortcuts = append(shortcuts, shortcutSetting{
+			Action: sc.Action,
+			Label:  sc.Label,
+			Accel:  a.cfg.shortcut(sc.Action),
+		})
+	}
 	return settingsState{
 		Provider:       a.cfg.provider().Name,
 		Providers:      keys,
@@ -66,6 +87,8 @@ func (a *app) formFromConfig() settingsState {
 		ProxyPort:      float64(a.cfg.ProxyPort),
 		ProxyUser:      a.cfg.ProxyUsername,
 		ProxyPass:      a.cfg.ProxyPassword,
+		Shortcuts:      shortcuts,
+		AutoUpdate:     updaterReady && updater.AutomaticChecks(),
 	}
 }
 
@@ -77,7 +100,16 @@ func (a *app) settingsView(c *ui.Context, pal palette) {
 		ui.Column(c).Padding(12, 10).Gap(22).MaxWidth(900).AlignSelf(ui.Center).FillWidth().
 			Children(func() {
 				ui.Column(c).Gap(4).Children(func() {
-					ui.Text(c, "设置").FontSize(16).FontWeight(600).TextColor(pal.text)
+					ui.Row(c).AlignItems(ui.Center).Gap(10).Children(func() {
+						ui.Text(c, "设置").FontSize(16).FontWeight(600).TextColor(pal.text)
+						ui.Text(c, "v"+appVersion()).FontSize(11).TextColor(pal.muted)
+						ui.Spacer(c)
+						if updaterReady && mygo.Updater.Enabled() {
+							if ui.Button(c, "检查更新…").Clicked() {
+								updater.CheckForUpdates()
+							}
+						}
+					})
 					ui.Text(c, "改动在点「保存」后生效").
 						FontSize(11).TextColor(pal.muted)
 				})
@@ -101,6 +133,20 @@ func (a *app) settingsView(c *ui.Context, pal palette) {
 					})
 					ui.Text(c, "阅读模式先显示原句与译文，分析模式先显示语法树。").
 						FontSize(11).TextColor(pal.muted)
+				})
+
+				// ─── 快捷键 ───
+				section(c, pal, "快捷键", func() {
+					ui.Text(c, "点一下组合键再按下新的按键；Esc 取消，Delete 恢复默认。").
+						FontSize(11).TextColor(pal.muted)
+					problems := shortcutProblems(form.Shortcuts)
+					for i := range form.Shortcuts {
+						problem := ""
+						if problems != nil {
+							problem = problems[i]
+						}
+						shortcutRow(c, pal, a, &form.Shortcuts[i], problem)
+					}
 				})
 
 				// ─── 划词监控 ───
@@ -143,12 +189,42 @@ func (a *app) settingsView(c *ui.Context, pal palette) {
 					})
 				})
 
+				// ─── 关于与更新 ───
+				section(c, pal, "关于与更新", func() {
+					row(c, pal, "版本", func() {
+						ui.Text(c, "TransReader "+appVersion()).FontSize(12).TextColor(pal.text)
+					})
+					if !updaterReady || !mygo.Updater.Enabled() {
+						ui.Text(c, "当前是开发构建，不检查更新；发布版会从 GitHub Releases 自动更新。").
+							FontSize(11).TextColor(pal.muted)
+						return
+					}
+					row(c, pal, "自动检查", func() {
+						ui.Switch(c, &form.AutoUpdate)
+					})
+					row(c, pal, "状态", func() {
+						ui.Text(c, updateStatus()).FontSize(12).TextColor(pal.muted)
+					})
+					ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
+						if ui.Button(c, "检查更新…").Clicked() {
+							updater.CheckForUpdates()
+						}
+						if ui.Button(c, "打开发布页").Clicked() {
+							_ = mygo.Shell.OpenExternal("https://github.com/SongRunqi/transreader-mygo/releases")
+						}
+					})
+					ui.Text(c, "发布版使用 Developer ID 签名并公证；更新包使用独立密钥签名。").
+						FontSize(11).TextColor(pal.muted)
+				})
+
 				// ─── 按钮 ───
 				ui.Row(c).Gap(10).Justify(ui.End).Children(func() {
 					if ui.Button(c, "还原").Clicked() {
+						a.stopRecording()
 						a.settingsForm = a.formFromConfig()
 					}
-					if ui.PrimaryButton(c, "保存").Clicked() {
+					save := ui.PrimaryButton(c, "保存").Disabled(shortcutProblems(form.Shortcuts) != nil)
+					if save.Clicked() {
 						a.applySettings(*form)
 						a.setStatus("设置已保存")
 					}
@@ -193,6 +269,10 @@ func permissionRow(c *ui.Context, pal palette, a *app, title string, p desktop.P
 
 // applySettings writes the form back into the config.
 func (a *app) applySettings(form settingsState) {
+	if shortcutProblems(form.Shortcuts) != nil {
+		go a.setStatus("快捷键有误，未保存")
+		return
+	}
 
 	for id, p := range providers {
 		if p.Name == form.Provider {
@@ -223,16 +303,303 @@ func (a *app) applySettings(form settingsState) {
 	a.cfg.ProxyPort = int(form.ProxyPort)
 	a.cfg.ProxyUsername = form.ProxyUser
 	a.cfg.ProxyPassword = form.ProxyPass
+	for _, sc := range form.Shortcuts {
+		accel := strings.TrimSpace(sc.Accel)
+		if accel == "" || strings.EqualFold(accel, defaultShortcuts[sc.Action]) {
+			delete(a.cfg.Shortcuts, sc.Action)
+		} else {
+			a.cfg.Shortcuts[sc.Action] = accel
+		}
+	}
 
 	if err := a.cfg.save(); err != nil {
 		go a.setStatus("保存失败：" + err.Error())
 		return
+	}
+	a.stopRecording()
+	if failed := rebindShortcuts(a); len(failed) > 0 {
+		go a.setStatus("设置已保存，但这些快捷键被占用：" + strings.Join(failed, "、"))
 	}
 	// The proxy and the provider may have changed: rebuild the client.
 	if client, err := newChatClient(a.cfg); err == nil {
 		a.client = client
 	}
 	go a.applyMonitorState()
+	if updaterReady && mygo.Updater.Enabled() {
+		updater.SetAutomaticChecks(form.AutoUpdate)
+	}
+}
+
+// appVersion is the version mygo build linked in, or "dev" for a build
+// outside it.
+func appVersion() string {
+	if v := mygo.App.Version(); v != "" {
+		return v
+	}
+	return "dev"
+}
+
+// updateStatus says what the updater last found, for the settings page.
+func updateStatus() string {
+	if !updaterReady {
+		return ""
+	}
+	if v := updater.AvailableVersion(); v != "" {
+		return "发现新版本 v" + v
+	}
+	if t := updater.LastCheck(); !t.IsZero() {
+		return "上次检查：" + t.Format("2006-01-02 15:04")
+	}
+	return "尚未检查"
+}
+
+// shortcutProblems returns what is wrong with each row's shortcut, nil when
+// all of them are valid and distinct.
+func shortcutProblems(list []shortcutSetting) []string {
+	problems := make([]string, len(list))
+	seen := map[string]int{}
+	any := false
+	for i, sc := range list {
+		acc, ok := accelerator(strings.TrimSpace(sc.Accel))
+		if !ok {
+			problems[i] = "无法识别，例如 option+cmd+t"
+			any = true
+			continue
+		}
+		if j, ok := seen[acc]; ok {
+			problems[i] = "与「" + list[j].Label + "」冲突"
+			problems[j] = "与「" + list[i].Label + "」冲突"
+			any = true
+			continue
+		}
+		seen[acc] = i
+	}
+	if !any {
+		return nil
+	}
+	return problems
+}
+
+// shortcutRow draws one shortcut: a box that records a new combination when
+// clicked, and a button that puts the built-in one back.
+func shortcutRow(c *ui.Context, pal palette, a *app, sc *shortcutSetting, problem string) {
+	recording := a.recording == sc.Action
+	ui.Row(c).AlignItems(ui.Center).Gap(10).Children(func() {
+		ui.Text(c, sc.Label).FontSize(12).TextColor(pal.text).Width(110)
+		box := ui.Box(c).Height(28).Width(190).Center().Radius(6).
+			Border(1, pal.border).Background(pal.bg).Cursor(ui.CursorPointer)
+		if recording {
+			box.Border(1, pal.primary).Background(pal.primary.Alpha(0.08))
+		} else if box.Hovered() {
+			box.Background(pal.tertiary)
+		}
+		box.Role(ui.RoleButton).Label(sc.Label + " 快捷键").
+			Tooltip("点击后按下新的组合键")
+		box.Children(func() {
+			text := shortcutDisplay(sc.Accel)
+			color := pal.text
+			if recording {
+				text = "按下组合键…"
+				color = pal.primary
+			}
+			ui.Text(c, text).FontSize(12).TextColor(color)
+		})
+		if box.Clicked() {
+			a.startRecording(sc.Action)
+		}
+		box.HandleInput(func(ev ui.InputEvent) bool {
+			if ev.Kind != ui.InputKeyDown || a.recording != sc.Action {
+				return false
+			}
+			if ev.Repeat {
+				return true
+			}
+			if ev.Mods == 0 && ev.Key == ui.KeyEscape {
+				a.stopRecording()
+				return true
+			}
+			if ev.Mods == 0 && (ev.Key == ui.KeyDelete || ev.Key == ui.KeyBackspace) {
+				sc.Accel = defaultShortcuts[sc.Action]
+				a.stopRecording()
+				return true
+			}
+			if accel, ok := shortcutFromEvent(ev); ok {
+				sc.Accel = accel
+				a.stopRecording()
+			}
+			return true
+		})
+		if recording {
+			if a.focusRecorder {
+				box.Focus()
+				a.focusRecorder = false
+			} else if box.FocusLeft() {
+				a.stopRecording()
+			}
+		}
+		if ui.Button(c, "默认").Clicked() {
+			a.stopRecording()
+			sc.Accel = defaultShortcuts[sc.Action]
+		}
+	})
+	if problem != "" {
+		ui.Text(c, problem).FontSize(11).TextColor(pal.orange).PaddingStart(120)
+	}
+}
+
+// startRecording listens for the next key combination. The global shortcuts
+// go unbound meanwhile, so that pressing an old one records it rather than
+// running its action.
+func (a *app) startRecording(action string) {
+	if a.recording == action {
+		return
+	}
+	a.recording = action
+	a.focusRecorder = true
+	if a.win != nil {
+		mygo.GlobalShortcut.UnregisterAll()
+	}
+	a.refresh()
+}
+
+// stopRecording binds the saved shortcuts again and redraws the page.
+func (a *app) stopRecording() {
+	if a.recording == "" {
+		return
+	}
+	a.recording = ""
+	a.focusRecorder = false
+	rebindShortcuts(a)
+	a.refresh()
+}
+
+// shortcutFromEvent turns a key press into the config's spelling, as
+// "option+cmd+t". A modifier on its own, or a key without one, is no
+// shortcut: it would take that key from every app.
+func shortcutFromEvent(ev ui.InputEvent) (string, bool) {
+	key, ok := keyToken(ev.Key)
+	if !ok {
+		key, ok = keyToken(ev.PhysicalKey)
+	}
+	if !ok {
+		return "", false
+	}
+	var mods []string
+	if ev.Mods&ui.Ctrl != 0 {
+		mods = append(mods, "ctrl")
+	}
+	if ev.Mods&ui.Alt != 0 {
+		mods = append(mods, "option")
+	}
+	if ev.Mods&ui.Shift != 0 {
+		mods = append(mods, "shift")
+	}
+	if ev.Mods&ui.Super != 0 {
+		mods = append(mods, "cmd")
+	}
+	if len(mods) == 0 && !isFunctionKey(key) {
+		return "", false
+	}
+	return strings.Join(append(mods, key), "+"), true
+}
+
+// keyToken names a key the way the config spells it.
+func keyToken(k ui.Key) (string, bool) {
+	switch {
+	case k >= ui.KeyA && k <= ui.KeyZ:
+		return string(rune('a' + (k - ui.KeyA))), true
+	case k >= ui.Key0 && k <= ui.Key9:
+		return string(rune('0' + (k - ui.Key0))), true
+	case k >= ui.KeyF1 && k <= ui.KeyF12:
+		return fmt.Sprintf("f%d", int(k-ui.KeyF1)+1), true
+	}
+	switch k {
+	case ui.KeySpace:
+		return "space", true
+	case ui.KeyEnter:
+		return "enter", true
+	case ui.KeyTab:
+		return "tab", true
+	case ui.KeyBackspace:
+		return "backspace", true
+	case ui.KeyDelete:
+		return "delete", true
+	case ui.KeyInsert:
+		return "insert", true
+	case ui.KeyHome:
+		return "home", true
+	case ui.KeyEnd:
+		return "end", true
+	case ui.KeyPageUp:
+		return "pageup", true
+	case ui.KeyPageDown:
+		return "pagedown", true
+	case ui.KeyUp:
+		return "up", true
+	case ui.KeyDown:
+		return "down", true
+	case ui.KeyLeft:
+		return "left", true
+	case ui.KeyRight:
+		return "right", true
+	case ui.KeyMinus:
+		return "-", true
+	case ui.KeyEqual:
+		return "=", true
+	case ui.KeyComma:
+		return ",", true
+	case ui.KeyPeriod:
+		return ".", true
+	case ui.KeySlash:
+		return "/", true
+	case ui.KeySemicolon:
+		return ";", true
+	case ui.KeyQuote:
+		return "'", true
+	case ui.KeyBracketLeft:
+		return "[", true
+	case ui.KeyBracketRight:
+		return "]", true
+	case ui.KeyBackslash:
+		return "\\", true
+	case ui.KeyBackquote:
+		return "`", true
+	}
+	return "", false
+}
+
+func isFunctionKey(key string) bool {
+	return len(key) >= 2 && key[0] == 'f'
+}
+
+// shortcutSymbols maps the config's modifier names to the symbols macOS
+// shows.
+var shortcutSymbols = map[string]string{
+	"ctrl": "⌃", "control": "⌃",
+	"option": "⌥", "alt": "⌥", "opt": "⌥",
+	"shift": "⇧",
+	"cmd":   "⌘", "command": "⌘", "super": "⌘",
+}
+
+// shortcutDisplay writes a shortcut with the symbols macOS shows, as "⌥⌘T".
+func shortcutDisplay(accel string) string {
+	accel = strings.TrimSpace(accel)
+	if accel == "" {
+		return "未设置"
+	}
+	parts := strings.Split(accel, "+")
+	key := parts[len(parts)-1]
+	if len([]rune(key)) == 1 {
+		key = strings.ToUpper(key)
+	}
+	var out strings.Builder
+	for _, p := range parts[:len(parts)-1] {
+		if sym, ok := shortcutSymbols[strings.ToLower(strings.TrimSpace(p))]; ok {
+			out.WriteString(sym)
+		}
+	}
+	out.WriteString(key)
+	return out.String()
 }
 
 func splitLines(s string) []string {

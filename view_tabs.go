@@ -160,127 +160,133 @@ func (a *app) vocabView(c *ui.Context, pal palette) {
 		words = filtered
 	}
 
-	ui.Column(c).Padding(12, 10).Gap(12).MaxWidth(900).AlignSelf(ui.Center).FillWidth().
-		Children(func() {
-			ui.Row(c).AlignItems(ui.Baseline).Gap(8).Children(func() {
-				ui.Text(c, "词库").FontSize(16).FontWeight(600).TextColor(pal.text)
-				ui.Text(c, fmt.Sprintf("%d 个", len(a.words))).FontSize(12).TextColor(pal.muted)
-			})
-			ui.TextInput(c, &a.search).Placeholder("搜索单词、释义…").Width(320)
-			if len(words) == 0 {
-				ui.Column(c).Padding(60, 20).Gap(8).AlignItems(ui.Center).Children(func() {
-					ui.Icon(c, iconJournal).FontSize(48).TextColor(pal.muted.Alpha(0.3))
-					ui.Text(c, "词库为空").FontSize(16).TextColor(pal.muted)
-					ui.Text(c, "双击翻译结果中的英文单词可查词并添加").FontSize(13).TextColor(pal.muted)
+	ui.Scroll(c).Grow(1).Children(func() {
+		ui.Column(c).Padding(12, 10).Gap(12).MaxWidth(900).AlignSelf(ui.Center).FillWidth().
+			Children(func() {
+				ui.Row(c).AlignItems(ui.Baseline).Gap(8).Children(func() {
+					ui.Text(c, "词库").FontSize(16).FontWeight(600).TextColor(pal.text)
+					ui.Text(c, fmt.Sprintf("%d 个", len(a.words))).FontSize(12).TextColor(pal.muted)
 				})
-				return
-			}
-			for _, w := range words {
-				word := w.Word
-				ui.Column(c).Padding(10, 12).Radius(8).Border(1, pal.border).
-					Background(pal.tertiary).Children(func() {
-					ui.Row(c).AlignItems(ui.Baseline).Gap(8).Children(func() {
-						ui.Text(c, word).Font(fontSerif).FontSize(15).FontWeight(600).TextColor(pal.text)
-						if w.Pos != "" {
-							ui.Text(c, w.Pos).FontSize(10).TextColor(pal.muted)
+				ui.TextInput(c, &a.search).Placeholder("搜索单词、释义…").Width(320)
+				if len(words) == 0 {
+					ui.Column(c).Padding(60, 20).Gap(8).AlignItems(ui.Center).Children(func() {
+						ui.Icon(c, iconJournal).FontSize(48).TextColor(pal.muted.Alpha(0.3))
+						ui.Text(c, "词库为空").FontSize(16).TextColor(pal.muted)
+						ui.Text(c, "双击翻译结果中的英文单词可查词并添加").FontSize(13).TextColor(pal.muted)
+					})
+					return
+				}
+				for _, w := range words {
+					word := w.Word
+					ui.Column(c).Padding(10, 12).Radius(8).Border(1, pal.border).
+						Background(pal.tertiary).Children(func() {
+						ui.Row(c).AlignItems(ui.Baseline).Gap(8).Children(func() {
+							ui.Text(c, word).Font(fontSerif).FontSize(15).FontWeight(600).TextColor(pal.text)
+							if w.Pos != "" {
+								ui.Text(c, w.Pos).FontSize(10).TextColor(pal.muted)
+							}
+							if w.ZH != "" {
+								ui.Text(c, plainText(w.ZH)).FontSize(12).TextColor(pal.text).Grow(1)
+							} else {
+								ui.Spacer(c)
+							}
+							if ui.Button(c, "删除").Clicked() {
+								_, _ = a.vocab.remove(word)
+								a.reloadVocab()
+							}
+						})
+						if w.Meaning != "" {
+							ui.Text(c, plainText(w.Meaning)).FontSize(11).TextColor(pal.muted).Selectable()
 						}
-						if w.ZH != "" {
-							ui.Text(c, plainText(w.ZH)).FontSize(12).TextColor(pal.text).Grow(1)
-						} else {
-							ui.Spacer(c)
-						}
-						if ui.Button(c, "删除").Clicked() {
-							_, _ = a.vocab.remove(word)
-							a.reloadVocab()
+						if w.Context != "" {
+							ui.Text(c, w.Context).FontSize(11).TextColor(pal.muted.Alpha(0.7)).
+								Margin(4, 0, 0, 0)
 						}
 					})
-					if w.Meaning != "" {
-						ui.Text(c, plainText(w.Meaning)).FontSize(11).TextColor(pal.muted).Selectable()
-					}
-					if w.Context != "" {
-						ui.Text(c, w.Context).FontSize(11).TextColor(pal.muted.Alpha(0.7)).
-							Margin(4, 0, 0, 0)
-					}
-				})
-			}
-		})
+				}
+			})
+	})
 }
 
 // readingView lists the translations made before, newest first.
 func (a *app) readingView(c *ui.Context, pal palette) {
 	entries := a.history
-	ui.Column(c).Padding(12, 10).Gap(14).MaxWidth(900).AlignSelf(ui.Center).FillWidth().
-		Children(func() {
-			ui.Text(c, "阅读记录").FontSize(16).FontWeight(600).TextColor(pal.text)
-			if len(entries) == 0 {
-				ui.Column(c).Padding(60, 20).Gap(8).AlignItems(ui.Center).Children(func() {
-					ui.Icon(c, iconJournal).FontSize(48).TextColor(pal.muted.Alpha(0.3))
-					ui.Text(c, "暂无阅读记录").FontSize(16).TextColor(pal.muted)
-					ui.Text(c, "翻译内容将自动保存在这里").FontSize(13).TextColor(pal.muted)
-				})
-				return
-			}
-			for _, entry := range entries {
-				ui.Column(c).Gap(6).Padding(0, 0, 16, 0).
-					BorderWidth(0, 0, 1, 0).BorderColor(pal.border).
-					Children(func() {
-						ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-							ui.Text(c, entry.Timestamp.Format("01-02 15:04")).FontSize(11).TextColor(pal.muted)
-							if entry.App != "" {
-								ui.Text(c, entry.App).FontSize(11).TextColor(pal.muted.Alpha(0.7))
-							}
-							ui.Spacer(c)
-							ui.Text(c, fmt.Sprintf("%d 句 · %dms", len(entry.Sentences), entry.ElapsedMS)).
-								FontSize(11).TextColor(pal.muted.Alpha(0.7))
-						})
-						for _, s := range entry.Sentences {
-							ui.Text(c, s.EN).Font(fontSerif).FontSize(13).TextColor(pal.text).Selectable()
-							ui.Text(c, s.ZH).FontSize(12).TextColor(pal.muted).Selectable()
-						}
+	ui.Scroll(c).Grow(1).Children(func() {
+		ui.Column(c).Padding(12, 10).Gap(14).MaxWidth(900).AlignSelf(ui.Center).FillWidth().
+			Children(func() {
+				ui.Text(c, "阅读记录").FontSize(16).FontWeight(600).TextColor(pal.text)
+				if len(entries) == 0 {
+					ui.Column(c).Padding(60, 20).Gap(8).AlignItems(ui.Center).Children(func() {
+						ui.Icon(c, iconJournal).FontSize(48).TextColor(pal.muted.Alpha(0.3))
+						ui.Text(c, "暂无阅读记录").FontSize(16).TextColor(pal.muted)
+						ui.Text(c, "翻译内容将自动保存在这里").FontSize(13).TextColor(pal.muted)
 					})
-			}
-		})
+					return
+				}
+				for _, entry := range entries {
+					ui.Column(c).Gap(6).Padding(0, 0, 16, 0).
+						BorderWidth(0, 0, 1, 0).BorderColor(pal.border).
+						Children(func() {
+							ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+								ui.Text(c, entry.Timestamp.Format("01-02 15:04")).FontSize(11).TextColor(pal.muted)
+								if entry.App != "" {
+									ui.Text(c, entry.App).FontSize(11).TextColor(pal.muted.Alpha(0.7))
+								}
+								ui.Spacer(c)
+								ui.Text(c, fmt.Sprintf("%d 句 · %dms", len(entry.Sentences), entry.ElapsedMS)).
+									FontSize(11).TextColor(pal.muted.Alpha(0.7))
+							})
+							for _, s := range entry.Sentences {
+								ui.Text(c, s.EN).Font(fontSerif).FontSize(13).TextColor(pal.text).Selectable()
+								ui.Text(c, s.ZH).FontSize(12).TextColor(pal.muted).Selectable()
+							}
+						})
+				}
+			})
+	})
 }
 
 // statsView counts what the user translated.
 func (a *app) statsView(c *ui.Context, pal palette) {
 	s := a.stats
-	ui.Column(c).Padding(12, 10).Gap(16).MaxWidth(900).AlignSelf(ui.Center).FillWidth().
-		Children(func() {
-			ui.Text(c, "统计").FontSize(16).FontWeight(600).TextColor(pal.text)
-			ui.Row(c).Wrap().Gap(12).Children(func() {
-				statBox(c, pal, "翻译次数", fmt.Sprint(s.Translations))
-				statBox(c, pal, "句子数", fmt.Sprint(s.Sentences))
-				statBox(c, pal, "查词次数", fmt.Sprint(s.Words))
-				statBox(c, pal, "平均用时", fmt.Sprintf("%dms", s.AvgMS))
-			})
-			if len(s.ByDay) > 0 {
-				ui.Text(c, "最近两周").FontSize(12).FontWeight(600).TextColor(pal.muted)
-				maxCount := 1
-				for _, d := range s.ByDay {
-					if d.Count > maxCount {
-						maxCount = d.Count
+	ui.Scroll(c).Grow(1).Children(func() {
+		ui.Column(c).Padding(12, 10).Gap(16).MaxWidth(900).AlignSelf(ui.Center).FillWidth().
+			Children(func() {
+				ui.Text(c, "统计").FontSize(16).FontWeight(600).TextColor(pal.text)
+				ui.Row(c).Wrap().Gap(12).Children(func() {
+					statBox(c, pal, "翻译次数", fmt.Sprint(s.Translations))
+					statBox(c, pal, "句子数", fmt.Sprint(s.Sentences))
+					statBox(c, pal, "查词次数", fmt.Sprint(s.Words))
+					statBox(c, pal, "平均用时", fmt.Sprintf("%dms", s.AvgMS))
+				})
+				if len(s.ByDay) > 0 {
+					ui.Text(c, "最近两周").FontSize(12).FontWeight(600).TextColor(pal.muted)
+					maxCount := 1
+					for _, d := range s.ByDay {
+						if d.Count > maxCount {
+							maxCount = d.Count
+						}
+					}
+					for _, d := range s.ByDay {
+						ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+							ui.Text(c, d.Day).FontSize(11).TextColor(pal.muted).Width(80)
+							ui.Box(c).Height(8).Radius(4).Background(pal.primary.Alpha(0.65)).
+								Width(float32(d.Count) / float32(maxCount) * 260)
+							ui.Text(c, fmt.Sprint(d.Count)).FontSize(11).TextColor(pal.muted)
+						})
 					}
 				}
-				for _, d := range s.ByDay {
-					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, d.Day).FontSize(11).TextColor(pal.muted).Width(80)
-						ui.Box(c).Height(8).Radius(4).Background(pal.primary.Alpha(0.65)).
-							Width(float32(d.Count) / float32(maxCount) * 260)
-						ui.Text(c, fmt.Sprint(d.Count)).FontSize(11).TextColor(pal.muted)
-					})
+				if len(s.TopApps) > 0 {
+					ui.Text(c, "来源应用").FontSize(12).FontWeight(600).TextColor(pal.muted)
+					for _, app := range s.TopApps {
+						ui.Row(c).Gap(8).Children(func() {
+							ui.Text(c, app.Name).FontSize(12).TextColor(pal.text).Width(160)
+							ui.Text(c, fmt.Sprint(app.Count)).FontSize(12).TextColor(pal.muted)
+						})
+					}
 				}
-			}
-			if len(s.TopApps) > 0 {
-				ui.Text(c, "来源应用").FontSize(12).FontWeight(600).TextColor(pal.muted)
-				for _, app := range s.TopApps {
-					ui.Row(c).Gap(8).Children(func() {
-						ui.Text(c, app.Name).FontSize(12).TextColor(pal.text).Width(160)
-						ui.Text(c, fmt.Sprint(app.Count)).FontSize(12).TextColor(pal.muted)
-					})
-				}
-			}
-		})
+			})
+	})
 }
 
 func statBox(c *ui.Context, pal palette, title, value string) {

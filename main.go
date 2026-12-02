@@ -2,6 +2,7 @@ package main
 
 import (
 	"log"
+	"strconv"
 	"strings"
 
 	"github.com/egoist/mygo"
@@ -12,11 +13,16 @@ import (
 	"transreader-go/modules/desktop"
 )
 
+// updaterReady reports that the updater plugin is part of this build. The
+// view tests build it without main, so they leave it false.
+var updaterReady bool
+
 func main() {
 	setupLogging()
 	// Updates are built in by mygo build, from the updates in mygo.json:
 	// installed apps check GitHub releases, and this window offers them.
 	mygo.Use(updaternative.Plugin)
+	updaterReady = true
 	cfg := loadConfig()
 	client, err := newChatClient(cfg)
 	if err != nil {
@@ -25,6 +31,11 @@ func main() {
 	}
 	a := newApp(cfg)
 	a.client = client
+	if updaterReady {
+		// The settings page shows when a check found a version: redraw it
+		// when the updater's state changes in the background.
+		updater.OnChange(a.refresh)
+	}
 	a.store, err = openHistory()
 	if err != nil {
 		log.Printf("历史记录打不开：%v", err)
@@ -71,9 +82,15 @@ func main() {
 			if quitting {
 				return
 			}
+			// A recorder that lost the keyboard with the window leaves the
+			// global shortcuts unbound: bind them again before hiding.
+			a.stopRecording()
 			e.PreventDefault()
 			a.win.Hide()
 		})
+		// Clicking another window ends the recording too, rather than leaving
+		// every global shortcut unbound while the app is in the background.
+		a.win.OnBlur(a.stopRecording)
 
 		a.reloadVocab()
 		a.reloadHistory()
@@ -107,16 +124,21 @@ func main() {
 	}
 }
 
-// registerShortcuts binds the global shortcuts from the config.
-func registerShortcuts(a *app) {
+// registerShortcuts binds the global shortcuts from the config. It returns
+// the labels of the ones that could not be bound, as another app may hold
+// them.
+func registerShortcuts(a *app) []string {
+	var failed []string
 	bind := func(action string, fn func()) {
 		acc, ok := accelerator(a.cfg.shortcut(action))
 		if !ok {
 			log.Printf("快捷键 %q 无法识别，跳过 %s", a.cfg.shortcut(action), action)
+			failed = append(failed, shortcutLabel(action))
 			return
 		}
 		if err := mygo.GlobalShortcut.Register(acc, fn); err != nil {
 			log.Printf("快捷键 %s (%s) 注册失败：%v", action, acc, err)
+			failed = append(failed, shortcutLabel(action))
 		}
 	}
 	bind("capture_translate", a.captureTranslate)
@@ -125,39 +147,104 @@ func registerShortcuts(a *app) {
 	bind("toggle_window", a.toggleWindow)
 	bind("toggle_pin", func() { a.setPinned(!a.pinned) })
 	bind("toggle_monitor", a.toggleMonitor)
+	return failed
+}
+
+// rebindShortcuts replaces the global shortcuts with the ones in the config,
+// after the settings page changed them.
+func rebindShortcuts(a *app) []string {
+	if a.win == nil {
+		return nil
+	}
+	mygo.GlobalShortcut.UnregisterAll()
+	return registerShortcuts(a)
+}
+
+// shortcutLabel is the settings page's name for an action.
+func shortcutLabel(action string) string {
+	for _, sc := range shortcutSettings {
+		if sc.Action == action {
+			return sc.Label
+		}
+	}
+	return action
 }
 
 // accelerator converts the config's "ctrl+option+shift+cmd+t" into the form
-// MyGo's GlobalShortcut expects.
+// MyGo's GlobalShortcut expects. The modifiers come out in one order, so that
+// two spellings of the same combination compare equal.
 func accelerator(s string) (string, bool) {
 	parts := strings.Split(strings.ToLower(strings.TrimSpace(s)), "+")
 	if len(parts) == 0 {
 		return "", false
 	}
-	var mods []string
-	key := parts[len(parts)-1]
+	var ctrl, alt, shift, cmd bool
 	for _, p := range parts[:len(parts)-1] {
 		switch strings.TrimSpace(p) {
 		case "cmd", "command", "super":
-			mods = append(mods, "Cmd")
+			cmd = true
 		case "ctrl", "control":
-			mods = append(mods, "Ctrl")
+			ctrl = true
 		case "option", "alt", "opt":
-			mods = append(mods, "Alt")
+			alt = true
 		case "shift":
-			mods = append(mods, "Shift")
+			shift = true
 		case "hyper":
 			// Hyper is Ctrl+Option+Shift+Cmd in the Python version.
-			mods = append(mods, "Ctrl", "Alt", "Shift", "Cmd")
+			ctrl, alt, shift, cmd = true, true, true, true
 		case "":
+			return "", false
 		default:
 			return "", false
 		}
 	}
-	if key == "" {
+	key := strings.TrimSpace(parts[len(parts)-1])
+	if !shortcutKeyName(key) {
 		return "", false
 	}
+	var mods []string
+	if ctrl {
+		mods = append(mods, "Ctrl")
+	}
+	if alt {
+		mods = append(mods, "Alt")
+	}
+	if shift {
+		mods = append(mods, "Shift")
+	}
+	if cmd {
+		mods = append(mods, "Cmd")
+	}
 	return strings.Join(append(mods, strings.ToUpper(key)), "+"), true
+}
+
+// shortcutKeyName reports whether key is one GlobalShortcut knows by name,
+// as "t", "," or "f5".
+func shortcutKeyName(key string) bool {
+	if key == "" {
+		return false
+	}
+	if len([]rune(key)) == 1 {
+		return true
+	}
+	switch key {
+	case "plus", "space", "tab", "capslock", "numlock", "scrolllock",
+		"backspace", "delete", "del", "insert", "ins", "return", "enter",
+		"up", "down", "left", "right", "home", "end", "pageup", "pagedown",
+		"escape", "esc", "volumeup", "volumedown", "volumemute",
+		"medianexttrack", "mediaprevioustrack", "mediastop", "mediaplaypause",
+		"printscreen", "numdec", "numadd", "numsub", "nummult", "numdiv":
+		return true
+	}
+	if strings.HasPrefix(key, "f") {
+		if n, err := strconv.Atoi(key[1:]); err == nil && n >= 1 && n <= 24 && strconv.Itoa(n) == key[1:] {
+			return true
+		}
+	}
+	if strings.HasPrefix(key, "num") && len(key) == 4 && key[3] >= '0' && key[3] <= '9' {
+		return true
+	}
+	return false
 }
 
 // makeTray adds the menu bar icon and its menu.

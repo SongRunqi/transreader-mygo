@@ -38,7 +38,7 @@ MYGO_AUTOMATION=/tmp/tr-e2e.sock /tmp/tr-e2e &
 | 阅读记录 | 与 Python 版共用的 SQLite 历史 |
 | 统计 | 翻译次数、句子数、查词次数、平均用时、按天与应用分布 |
 | 权限引导 | 浮窗贴着系统设置窗口显示，把 TransReader 图标直接拖进权限列表；授权后自动打勾并淡出关闭 |
-| 设置 | 主窗口内的第五个标签页：服务商 / API Key / 模型 / 显示模式 / 划词 / 代理 / 权限 |
+| 设置 | 主窗口内的第五个标签页：服务商 / API Key / 模型 / 显示模式 / 快捷键 / 划词 / 代理 / 权限 / 更新 |
 | 菜单栏 | 托盘菜单、全局快捷键（含 Hyper = Ctrl+Option+Shift+Cmd） |
 | PopClip | 菜单栏可安装扩展；`POST /api/translate` 与 `transreader://translate?text=` 都支持 |
 | 系统通知 | 按设置发送完成 / 失败通知 |

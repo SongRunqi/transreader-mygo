@@ -84,6 +84,11 @@ type app struct {
 	stats        statsData
 	search       string
 	settingsForm settingsState
+
+	// settings page: the shortcut being recorded, and whether the recorder
+	// still needs the keyboard focus.
+	recording     string
+	focusRecorder bool
 }
 
 func newApp(cfg *Config) *app {
@@ -426,6 +431,7 @@ func joinNonEmpty(parts ...string) string {
 
 // selectTab switches the rail tab, reading the data that tab shows.
 func (a *app) selectTab(i int) {
+	a.stopRecording()
 	a.tab = i
 	switch i {
 	case tabVocab:

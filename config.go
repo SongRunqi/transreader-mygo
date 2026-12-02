@@ -33,6 +33,20 @@ var defaultShortcuts = map[string]string{
 	"paste_translate":   "option+cmd+v",
 }
 
+// shortcutSettings lists the global shortcuts in the order the settings page
+// shows them.
+var shortcutSettings = []struct {
+	Action string
+	Label  string
+}{
+	{"capture_translate", "截取翻译"},
+	{"enhance_translate", "写作辅助"},
+	{"paste_translate", "翻译剪贴板"},
+	{"toggle_window", "显示窗口"},
+	{"toggle_pin", "窗口置顶"},
+	{"toggle_monitor", "划词监控"},
+}
+
 // Config mirrors the config.json the Python version writes, so both read the
 // same file in ~/.transreader.
 type Config struct {
