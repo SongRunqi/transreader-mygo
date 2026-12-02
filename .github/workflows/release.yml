@@ -41,7 +41,7 @@ jobs:
         run: |
           version="$(jq -r .version mygo.json)"
           awk -v ver="$version" '
-            $0 ~ "^## \[?" ver "\]?([[:space:]]|$)" { on = 1; next }
+            $0 == "## " ver || $0 == "## [" ver "]" { on = 1; next }
             on && /^## / { exit }
             on { print }
           ' CHANGELOG.md > "$RUNNER_TEMP/notes.md"
