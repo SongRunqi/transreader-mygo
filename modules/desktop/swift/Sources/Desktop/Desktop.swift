@@ -1,0 +1,389 @@
+import Foundation
+import AppKit
+import ApplicationServices
+import CoreGraphics
+import Vision
+
+// The implementation of package desktop on macOS: the accessibility API,
+// simulated keystrokes, the clipboard and Vision.
+
+func makeSystem() throws -> any System { MacDesktop() }
+
+/// AXFailure is an accessibility call that failed, which Go reports as a
+/// native error without a code.
+struct AXFailure: Error {
+    let message: String
+}
+
+final class MacDesktop: System {
+    // MARK: Permissions
+
+    func trusted(p: Permission) -> Bool {
+        switch p {
+        case .accessibility:
+            return AXIsProcessTrusted()
+        case .screenRecording:
+            return CGPreflightScreenCaptureAccess()
+        case .inputMonitoring:
+            return CGPreflightListenEventAccess()
+        }
+    }
+
+    func requestAccess(p: Permission) throws -> Bool {
+        switch p {
+        case .accessibility:
+            let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true]
+            return AXIsProcessTrustedWithOptions(options as CFDictionary)
+        case .screenRecording:
+            return CGRequestScreenCaptureAccess()
+        case .inputMonitoring:
+            return CGRequestListenEventAccess()
+        }
+    }
+
+    // MARK: The frontmost app and its focused element
+
+    func focusedApp() throws -> App {
+        guard let app = NSWorkspace.shared.frontmostApplication else {
+            throw DesktopError.noTarget
+        }
+        // Electron apps often report "Electron" as their name and keep the
+        // name the user knows in CFBundleDisplayName.
+        var name = app.localizedName ?? ""
+        if let url = app.bundleURL,
+           let bundle = Bundle(url: url),
+           let display = bundle.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String,
+           !display.isEmpty {
+            name = display
+        }
+        return App(
+            pid: Int(app.processIdentifier),
+            name: name,
+            bundleID: app.bundleIdentifier ?? ""
+        )
+    }
+
+    func findApp(bundleID: String) throws -> App {
+        guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first else {
+            throw DesktopError.noTarget
+        }
+        return App(
+            pid: Int(app.processIdentifier),
+            name: app.localizedName ?? "",
+            bundleID: app.bundleIdentifier ?? ""
+        )
+    }
+
+    func windowBounds(pid: Int) throws -> Bounds {
+        guard pid > 0 else { throw DesktopError.noTarget }
+        // The window list needs no permission: the accessibility API does, and
+        // the permission guide asks for that permission.
+        let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
+        guard let windows = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] else {
+            throw DesktopError.noTarget
+        }
+        var best: Bounds?
+        var bestArea = 0.0
+        for window in windows {
+            guard let owner = window[kCGWindowOwnerPID as String] as? Int, owner == pid else { continue }
+            guard let layer = window[kCGWindowLayer as String] as? Int, layer == 0 else { continue }
+            guard let rect = window[kCGWindowBounds as String] as? [String: Any],
+                  let frame = CGRect(dictionaryRepresentation: rect as CFDictionary) else { continue }
+            let area = Double(frame.width * frame.height)
+            if area > bestArea {
+                bestArea = area
+                best = Bounds(x: Double(frame.origin.x), y: Double(frame.origin.y),
+                              width: Double(frame.width), height: Double(frame.height))
+            }
+        }
+        guard let best else { throw DesktopError.noTarget }
+        return best
+    }
+
+    func focusedTarget(pid: Int) throws -> any Target {
+        guard pid > 0 else { throw DesktopError.noTarget }
+        let appEl = AXUIElementCreateApplication(pid_t(pid))
+        AXUIElementSetMessagingTimeout(appEl, 3.0)
+
+        // Three tries with a short pause: the app may still be handling the
+        // key press that asked for this.
+        for attempt in 0..<3 {
+            if attempt > 0 { usleep(100_000) }
+            if let el = Self.focusedElement(of: appEl) {
+                AXUIElementSetMessagingTimeout(el, 3.0)
+                return AXTarget(element: el)
+            }
+            let system = AXUIElementCreateSystemWide()
+            var value: CFTypeRef?
+            if AXUIElementCopyAttributeValue(
+                system, kAXFocusedApplicationAttribute as CFString, &value) == .success,
+               let focusedApp = value {
+                let focused = focusedApp as! AXUIElement
+                AXUIElementSetMessagingTimeout(focused, 3.0)
+                if let el = Self.focusedElement(of: focused) {
+                    AXUIElementSetMessagingTimeout(el, 3.0)
+                    return AXTarget(element: el)
+                }
+            }
+        }
+
+        // Nothing focused that holds text: the app itself may still answer for
+        // a selection, as a web view does.
+        return AXTarget(element: appEl)
+    }
+
+    private static func focusedElement(of element: AXUIElement) -> AXUIElement? {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(
+            element, kAXFocusedUIElementAttribute as CFString, &value) == .success,
+            let focused = value else { return nil }
+        return (focused as! AXUIElement)
+    }
+
+    // MARK: Simulated input
+
+    func copySelection(pid: Int) throws -> String {
+        let pasteboard = NSPasteboard.general
+        let before = pasteboard.changeCount
+        postKey(8, flags: .maskCommand) // C, kVK_ANSI_C
+        // Wait for the copy to land: the app may take a moment.
+        let deadline = Date().addingTimeInterval(1.5)
+        while Date() < deadline {
+            if pasteboard.changeCount != before {
+                let text = pasteboard.string(forType: .string) ?? ""
+                if !text.isEmpty { return text }
+            }
+            usleep(30_000)
+        }
+        throw DesktopError.noCopy
+    }
+
+    func typeText(pid: Int, text: String) throws {
+        guard !text.isEmpty else { return }
+        var units = Array(text.utf16)
+        var index = 0
+        while index < units.count {
+            var end = min(index + 20, units.count)
+            // Never split a surrogate pair across two events.
+            if end < units.count, units[end - 1] >= 0xD800, units[end - 1] <= 0xDBFF {
+                end -= 1
+            }
+            var chunk = Array(units[index..<end])
+            let source = CGEventSource(stateID: .combinedSessionState)
+            guard let down = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: true),
+                  let up = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: false)
+            else {
+                throw AXFailure(message: "cannot create a keyboard event")
+            }
+            down.keyboardSetUnicodeString(stringLength: chunk.count, unicodeString: &chunk)
+            down.post(tap: .cghidEventTap)
+            up.post(tap: .cghidEventTap)
+            index = end
+            usleep(4_000)
+        }
+    }
+
+    func pasteText(pid: Int, text: String) throws {
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.setString(text, forType: .string)
+        usleep(20_000)
+        postKey(9, flags: .maskCommand) // V, kVK_ANSI_V
+    }
+
+    func selectAll(pid: Int) throws {
+        postKey(0, flags: .maskCommand) // A, kVK_ANSI_A
+    }
+
+    private func postKey(_ code: CGKeyCode, flags: CGEventFlags) {
+        let source = CGEventSource(stateID: .combinedSessionState)
+        if let down = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: true) {
+            down.flags = flags
+            down.post(tap: .cghidEventTap)
+        }
+        if let up = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: false) {
+            up.flags = flags
+            up.post(tap: .cghidEventTap)
+        }
+    }
+
+    func documentURL(pid: Int) -> String {
+        guard pid > 0 else { return "" }
+        let appEl = AXUIElementCreateApplication(pid_t(pid))
+        AXUIElementSetMessagingTimeout(appEl, 3.0)
+        // The window, then the focused element, may each carry the document.
+        var window: CFTypeRef?
+        if AXUIElementCopyAttributeValue(appEl, kAXFocusedWindowAttribute as CFString, &window) == .success,
+           let window {
+            if let url = AXTarget.string(window as! AXUIElement, "AXDocument"), !url.isEmpty {
+                return url
+            }
+        }
+        if let element = Self.focusedElement(of: appEl) {
+            if let url = AXTarget.string(element, "AXDocument"), !url.isEmpty {
+                return url
+            }
+            if let url = AXTarget.string(element, "AXURL") {
+                return url
+            }
+        }
+        return ""
+    }
+
+    func mouseDown() -> Bool {
+        CGEventSource.buttonState(.combinedSessionState, button: .left)
+    }
+
+    func modifiersDown() -> Bool {
+        let flags = CGEventSource.flagsState(.combinedSessionState)
+        return flags.contains(.maskControl) || flags.contains(.maskAlternate)
+            || flags.contains(.maskShift) || flags.contains(.maskCommand)
+    }
+
+    // MARK: The screen
+
+    func screenCapture(path: String) throws {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+        process.arguments = ["-i", "-x", "-s", path]
+        try process.run()
+        process.waitUntilExit()
+        let size = (try? FileManager.default.attributesOfItem(atPath: path)[.size] as? Int) ?? 0
+        if process.terminationStatus != 0 || (size ?? 0) == 0 {
+            try? FileManager.default.removeItem(atPath: path)
+            throw DesktopError.captureCanceled
+        }
+    }
+
+    func ocrImage(path: String) throws -> String {
+        let url = URL(fileURLWithPath: path)
+        guard let image = NSImage(contentsOf: url),
+              let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil)
+        else {
+            throw AXFailure(message: "cannot read the image at \(path)")
+        }
+
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        request.usesLanguageCorrection = true
+        request.recognitionLanguages = ["en"]
+
+        var lines: [(top: CGFloat, left: CGFloat, text: String)] = []
+        let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
+        try handler.perform([request])
+        for observation in request.results ?? [] {
+            guard let candidate = observation.topCandidates(1).first else { continue }
+            let box = observation.boundingBox
+            lines.append((top: box.origin.y + box.size.height, left: box.origin.x, text: candidate.string))
+        }
+        // Vision's origin is at the bottom left: the top line has the largest y.
+        lines.sort { a, b in
+            abs(a.top - b.top) > 0.01 ? a.top > b.top : a.left < b.left
+        }
+        return joinLines(lines.map(\.text))
+    }
+
+    /// joinLines merges the lines of OCR text, undoing the hyphenation of
+    /// words broken across lines.
+    private func joinLines(_ lines: [String]) -> String {
+        var merged: [String] = []
+        var carry = ""
+        for raw in lines {
+            var line = raw.trimmingCharacters(in: .whitespaces)
+            if line.isEmpty { continue }
+            if !carry.isEmpty {
+                if let first = line.first, first.isLowercase {
+                    line = carry + line
+                } else {
+                    line = carry + "-" + line
+                }
+                carry = ""
+            }
+            if line.hasSuffix("-"), !line.hasSuffix("--") {
+                carry = String(line.dropLast())
+            } else {
+                merged.append(line)
+            }
+        }
+        if !carry.isEmpty { merged.append(carry) }
+        return merged.joined(separator: "\n")
+    }
+}
+
+// MARK: - Target
+
+final class AXTarget: Target {
+    private let element: AXUIElement
+
+    init(element: AXUIElement) {
+        self.element = element
+    }
+
+    func role() -> String {
+        (Self.string(self.element, kAXRoleAttribute as String)) ?? ""
+    }
+
+    func text() throws -> Text {
+        let role = role()
+        let toolbar = inToolbar()
+        if let selected = Self.string(element, kAXSelectedTextAttribute as String),
+           !selected.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return Text(value: selected, wholeValue: false, role: role, inToolbar: toolbar)
+        }
+        if let value = Self.string(element, "AXValue"),
+           !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return Text(value: value, wholeValue: true, role: role, inToolbar: toolbar)
+        }
+        throw DesktopError.noTarget
+    }
+
+    /// inToolbar reports whether the element sits inside a toolbar, as a
+    /// browser's address bar does: a selection there is the app's own chrome,
+    /// not the page the user is reading.
+    private func inToolbar() -> Bool {
+        var current: AXUIElement? = element
+        // A handful of levels is enough: toolbars sit near the window's top.
+        for _ in 0..<8 {
+            guard let e = current else { return false }
+            if Self.string(e, kAXRoleAttribute as String) == "AXToolbar" {
+                return true
+            }
+            var parent: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(e, kAXParentAttribute as CFString, &parent) == .success,
+                  let p = parent else { return false }
+            current = (p as! AXUIElement)
+        }
+        return false
+    }
+
+    func replace(text: String, wholeValue: Bool) throws {
+        let attribute = wholeValue ? "AXValue" : (kAXSelectedTextAttribute as String)
+        let error = AXUIElementSetAttributeValue(element, attribute as CFString, text as CFTypeRef)
+        if error != .success {
+            throw AXFailure(message: "AXUIElementSetAttributeValue(\(attribute)) failed: \(error.rawValue)")
+        }
+    }
+
+    func selectAll() throws {
+        let source = CGEventSource(stateID: .combinedSessionState)
+        if let down = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: true) {
+            down.flags = .maskCommand
+            down.post(tap: .cghidEventTap)
+        }
+        if let up = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: false) {
+            up.flags = .maskCommand
+            up.post(tap: .cghidEventTap)
+        }
+    }
+
+    /// string reads an attribute that holds text, whatever Core Foundation
+    /// type it comes as.
+    static func string(_ element: AXUIElement, _ name: String) -> String? {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success,
+              let value else { return nil }
+        if let text = value as? String { return text }
+        if let attributed = value as? NSAttributedString { return attributed.string }
+        return nil
+    }
+}

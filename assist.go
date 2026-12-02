@@ -1,0 +1,161 @@
+package main
+
+import (
+	"context"
+	"log"
+	"strings"
+	"time"
+
+	"github.com/egoist/mygo"
+)
+
+// writingAssist rewrites the text the user is editing in another app: Chinese
+// becomes English, English is corrected. The result is typed back in as it
+// streams, so the user sees the sentence being written.
+func (a *app) writingAssist() {
+	if a.desktop == nil {
+		a.setStatus("写作辅助需要 macOS 原生模块")
+		return
+	}
+	app, err := a.desktop.FocusedApp()
+	if err != nil {
+		log.Printf("writing assist: no frontmost app: %v", err)
+		return
+	}
+	if !a.desktop.Trusted(desktopAccessibility) {
+		a.setStatus("写作辅助需要辅助功能权限")
+		return
+	}
+
+	// The keys of the shortcut are still down when this runs, and the target
+	// app may be busy with them: wait for them to go up.
+	for i := 0; i < 40 && a.desktop.ModifiersDown(); i++ {
+		time.Sleep(50 * time.Millisecond)
+	}
+
+	target, err := a.desktop.FocusedTarget(app.PID)
+	var text string
+	wholeValue := false
+	if err == nil {
+		if t, err := target.Text(); err == nil {
+			text, wholeValue = t.Value, t.WholeValue
+		}
+	}
+	if strings.TrimSpace(text) == "" {
+		// Nothing through the accessibility API: copy the selection instead.
+		if copied, err := a.desktop.CopySelection(app.PID); err == nil {
+			text = copied
+		}
+	}
+	text = strings.TrimSpace(text)
+	if text == "" {
+		a.setStatus("没有读到可改写的文字")
+		return
+	}
+
+	chinese := hasCJK(text)
+	prompt := promptGrammarFix
+	if chinese {
+		prompt = promptZhEn
+	}
+	log.Printf("writing assist: %d chars from %s (chinese=%v whole=%v)", len(text), app.Name, chinese, wholeValue)
+
+	ctx, cancel := context.WithTimeout(context.Background(), a.cfg.timeout())
+	defer cancel()
+
+	printed := ""
+	pasted := false
+	replace := func(full string) {
+		if full == "" || full == printed {
+			return
+		}
+		if err == nil && target != nil && wholeValue {
+			if target.Replace(full, true) == nil {
+				printed = full
+				return
+			}
+			// The accessibility API refused (Electron apps do): type instead.
+			wholeValue = false
+			_ = target.SelectAll()
+		}
+		if err == nil && target != nil {
+			// Typing replaces the selection with the first character, then
+			// appends: only the new part is sent.
+			if strings.HasPrefix(full, printed) {
+				_ = a.desktop.TypeText(app.PID, full[len(printed):])
+				printed = full
+				return
+			}
+		}
+		if !pasted {
+			_ = a.desktop.PasteText(app.PID, full)
+			pasted = true
+			printed = full
+		}
+	}
+
+	err = a.cfg.translateStreamWith(ctx, a.client, text, prompt, func(u StreamUpdate) {
+		switch {
+		case u.Final != nil:
+			replace(strings.TrimSpace(u.Final.EN))
+		case u.HasEN:
+			replace(strings.TrimSpace(u.EN))
+		}
+	})
+	if err != nil {
+		log.Printf("writing assist failed: %v", err)
+		a.setStatus("写作辅助失败：" + err.Error())
+	}
+	if printed == "" && err == nil {
+		a.setStatus("写作辅助没有返回内容")
+	}
+}
+
+// translateClipboard translates the text on the clipboard.
+func (a *app) translateClipboard() {
+	text := strings.TrimSpace(mygo.Clipboard.ReadText())
+	if text == "" {
+		a.setStatus("剪贴板里没有文字")
+		return
+	}
+	a.enqueue(text, "paste")
+}
+
+// captureTranslate asks for a screen region, reads its text with Vision and
+// translates it.
+func (a *app) captureTranslate() {
+	if a.desktop == nil {
+		a.setStatus("截图翻译需要 macOS 原生模块")
+		return
+	}
+	path := tempPNG("capture")
+	a.setStatus("请框选要翻译的区域…")
+	go func() {
+		if err := a.desktop.ScreenCapture(path); err != nil {
+			a.setStatus("已取消截图")
+			return
+		}
+		text, err := a.desktop.OCRImage(path)
+		if err != nil {
+			a.setStatus("识别失败：" + err.Error())
+			return
+		}
+		text = strings.TrimSpace(text)
+		if text == "" {
+			a.setStatus("没有识别到文字")
+			return
+		}
+		log.Printf("capture: %d chars", len(text))
+		a.enqueue(text, "ocr")
+	}()
+}
+
+// hasCJK reports whether text holds Chinese, Japanese or Korean characters.
+func hasCJK(text string) bool {
+	for _, r := range text {
+		if (r >= 0x4E00 && r <= 0x9FFF) || (r >= 0x3040 && r <= 0x30FF) || (r >= 0xAC00 && r <= 0xD7AF) {
+			return true
+		}
+	}
+	return false
+}

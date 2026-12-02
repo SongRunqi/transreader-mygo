@@ -1,0 +1,233 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+// Provider is a translation service TransReader talks to over an
+// OpenAI-compatible chat completions API.
+type Provider struct {
+	Name    string
+	BaseURL string
+	Model   string
+}
+
+var providers = map[string]Provider{
+	"deepseek": {"DeepSeek", "https://api.deepseek.com/v1", "deepseek-chat"},
+	"minimax":  {"MiniMax", "https://api.minimax.chat/v1", "MiniMax-M2.5"},
+	"glm":      {"GLM", "https://open.bigmodel.cn/api/paas/v4", "glm-4-flash"},
+	"kimi":     {"Kimi", "https://api.moonshot.cn/v1", "moonshot-v1-auto"},
+}
+
+var defaultShortcuts = map[string]string{
+	"capture_translate": "option+cmd+t",
+	"toggle_window":     "option+cmd+w",
+	"toggle_pin":        "option+cmd+p",
+	"toggle_monitor":    "option+cmd+m",
+	"enhance_translate": "option+cmd+e",
+	"paste_translate":   "option+cmd+v",
+}
+
+// Config mirrors the config.json the Python version writes, so both read the
+// same file in ~/.transreader.
+type Config struct {
+	Provider          string            `json:"provider"`
+	APIKeys           map[string]string `json:"api_keys"`
+	CustomModels      map[string]string `json:"custom_models"`
+	DisplayMode       string            `json:"display_mode"`
+	RequestTimeout    int               `json:"request_timeout"`
+	SystemPrompt      *string           `json:"system_prompt"`
+	ProxyEnabled      bool              `json:"proxy_enabled"`
+	ProxyType         string            `json:"proxy_type"`
+	ProxyHost         string            `json:"proxy_host"`
+	ProxyPort         int               `json:"proxy_port"`
+	ProxyUsername     string            `json:"proxy_username"`
+	ProxyPassword     string            `json:"proxy_password"`
+	Shortcuts         map[string]string `json:"shortcuts"`
+	Port              int               `json:"port"`
+	LongTextThreshold int               `json:"long_text_threshold"`
+
+	// Selection monitoring.
+	MonitorEnabled  bool     `json:"monitor_enabled"`
+	MonitorInterval int      `json:"monitor_interval"` // milliseconds
+	IncludedApps    []string `json:"included_apps"`
+	ExcludedURLs    []string `json:"excluded_urls"`
+
+	// Notification toggles.
+	NotificationsEnabled      bool `json:"notifications_enabled"`
+	NotifyOnError             bool `json:"notify_on_error"`
+	NotifyOnTranslationDone   bool `json:"notify_on_translation_done"`
+	NotifyOnLongOperation     bool `json:"notify_on_long_operation"`
+	LongOperationThresholdSec int  `json:"long_operation_threshold_seconds"`
+
+	ClipboardTranslateEnabled bool   `json:"clipboard_translate_enabled"`
+	DebugMode                 bool   `json:"debug_mode"`
+	Thinking                  *bool  `json:"thinking"`
+	VocabFile                 string `json:"vocab_file"`
+}
+
+func configDir() string {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		home = "."
+	}
+	return filepath.Join(home, ".transreader")
+}
+
+func configPath() string { return filepath.Join(configDir(), "config.json") }
+
+// loadConfig reads the shared config, filling in the defaults the Python
+// version would have written.
+func loadConfig() *Config {
+	cfg := &Config{
+		Provider:          "deepseek",
+		APIKeys:           map[string]string{},
+		CustomModels:      map[string]string{},
+		DisplayMode:       "read",
+		RequestTimeout:    120,
+		ProxyType:         "http",
+		ProxyPort:         7890,
+		Shortcuts:         map[string]string{},
+		Port:              15487,
+		LongTextThreshold: 500,
+		MonitorInterval:   500,
+		VocabFile:         "~/.transreader/vocab.canvas",
+	}
+	data, err := os.ReadFile(configPath())
+	if err == nil {
+		_ = json.Unmarshal(data, cfg)
+	}
+	if cfg.APIKeys == nil {
+		cfg.APIKeys = map[string]string{}
+	}
+	if cfg.CustomModels == nil {
+		cfg.CustomModels = map[string]string{}
+	}
+	for k, v := range defaultShortcuts {
+		if _, ok := cfg.Shortcuts[k]; !ok {
+			cfg.Shortcuts[k] = v
+		}
+	}
+	return cfg
+}
+
+// save patches the keys this app owns into the existing file, leaving the
+// settings only the Python version knows untouched.
+func (c *Config) save() error {
+	raw := map[string]any{}
+	if data, err := os.ReadFile(configPath()); err == nil {
+		_ = json.Unmarshal(data, &raw)
+	}
+	raw["provider"] = c.Provider
+	raw["api_keys"] = c.APIKeys
+	raw["custom_models"] = c.CustomModels
+	raw["display_mode"] = c.DisplayMode
+	raw["shortcuts"] = c.Shortcuts
+	raw["monitor_enabled"] = c.MonitorEnabled
+	raw["monitor_interval"] = c.MonitorInterval
+	raw["included_apps"] = c.IncludedApps
+	raw["excluded_urls"] = c.ExcludedURLs
+	raw["proxy_enabled"] = c.ProxyEnabled
+	raw["proxy_type"] = c.ProxyType
+	raw["proxy_host"] = c.ProxyHost
+	raw["proxy_port"] = c.ProxyPort
+	raw["proxy_username"] = c.ProxyUsername
+	raw["proxy_password"] = c.ProxyPassword
+	raw["notifications_enabled"] = c.NotificationsEnabled
+	raw["notify_on_error"] = c.NotifyOnError
+	raw["notify_on_translation_done"] = c.NotifyOnTranslationDone
+	raw["clipboard_translate_enabled"] = c.ClipboardTranslateEnabled
+	raw["thinking"] = c.Thinking != nil && *c.Thinking
+	out, err := json.MarshalIndent(raw, "", "  ")
+	if err != nil {
+		return err
+	}
+	dir := configDir()
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(configPath(), out, 0o644)
+}
+
+// providerName is the provider in use, falling back to DeepSeek.
+func (c *Config) providerName() string {
+	if _, ok := providers[c.Provider]; ok {
+		return c.Provider
+	}
+	return "deepseek"
+}
+
+func (c *Config) provider() Provider { return providers[c.providerName()] }
+
+// apiKey is the key saved for the provider in use.
+func (c *Config) apiKey() string { return c.APIKeys[c.providerName()] }
+
+// model is the custom model for the provider, or its default.
+func (c *Config) model() string {
+	if m := strings.TrimSpace(c.CustomModels[c.providerName()]); m != "" {
+		return m
+	}
+	return c.provider().Model
+}
+
+func (c *Config) timeout() time.Duration {
+	if c.RequestTimeout <= 0 {
+		return 120 * time.Second
+	}
+	return time.Duration(c.RequestTimeout) * time.Second
+}
+
+// proxyURL is the proxy settings as a URL for net/http, empty when off.
+func (c *Config) proxyURL() (string, error) {
+	if !c.ProxyEnabled || c.ProxyHost == "" {
+		return "", nil
+	}
+	scheme := "http"
+	if c.ProxyType == "socks5" {
+		// socks5h resolves the host through the proxy, as the Python version does.
+		scheme = "socks5h"
+	}
+	auth := ""
+	if c.ProxyUsername != "" {
+		auth = c.ProxyUsername
+		if c.ProxyPassword != "" {
+			auth += ":" + c.ProxyPassword
+		}
+		auth += "@"
+	}
+	port := c.ProxyPort
+	if port == 0 {
+		port = 7890
+	}
+	return fmt.Sprintf("%s://%s%s:%d", scheme, auth, c.ProxyHost, port), nil
+}
+
+// ThinkingDisabled reports whether the model's reasoning is turned off, which
+// it is unless the config asks for it.
+func (c *Config) ThinkingDisabled() bool { return c.Thinking == nil || !*c.Thinking }
+
+// vocabPath is the vocabulary file, with ~ expanded.
+func (c *Config) vocabPath() string {
+	if c.VocabFile == "" {
+		return filepath.Join(configDir(), "vocab.canvas")
+	}
+	if strings.HasPrefix(c.VocabFile, "~/") {
+		home, _ := os.UserHomeDir()
+		return filepath.Join(home, c.VocabFile[2:])
+	}
+	return c.VocabFile
+}
+
+// shortcut returns the saved shortcut for an action, defaulting to the
+// built-in one.
+func (c *Config) shortcut(action string) string {
+	if s := strings.TrimSpace(c.Shortcuts[action]); s != "" {
+		return s
+	}
+	return defaultShortcuts[action]
+}

@@ -1,0 +1,74 @@
+package main
+
+import "strings"
+
+// wordDrag picks the words of a sentence the pointer drags across, as the page
+// let the reader select a phrase with the pointer.
+type wordDrag struct {
+	active bool
+	item   *item
+	sent   *Sentence
+	index  int
+	from   int
+	to     int
+}
+
+// highlights reports whether the word at i is part of the phrase being picked.
+func (d wordDrag) highlights(i int) bool {
+	if !d.active {
+		return false
+	}
+	lo, hi := d.from, d.to
+	if lo > hi {
+		lo, hi = hi, lo
+	}
+	return i >= lo && i <= hi
+}
+
+// rangeOf is the span of words the drag covers, lo first.
+func (d wordDrag) rangeOf() (int, int) {
+	lo, hi := d.from, d.to
+	if lo > hi {
+		lo, hi = hi, lo
+	}
+	return lo, hi
+}
+
+// trackWordDrag starts a drag on the word pressed this frame, follows the
+// pointer while it stays down, and opens the panel when it is let go over more
+// than one word.
+func (a *app) trackWordDrag(it *item, s *Sentence, index int, tokens []wordToken, pressed bool, hovered int) {
+	switch {
+	case pressed && hovered >= 0:
+		if !a.wordDrag.active || a.wordDrag.sent != s {
+			a.wordDrag = wordDrag{active: true, item: it, sent: s, index: index, from: hovered, to: hovered}
+			return
+		}
+		a.wordDrag.to = hovered
+	case a.wordDrag.active:
+		// The pointer went up: the phrase is what the drag covered. The word
+		// it let go over is known now, as the press reports its last moves
+		// then.
+		drag := a.wordDrag
+		if hovered >= 0 {
+			drag.to = hovered
+		}
+		a.wordDrag = wordDrag{}
+		lo, hi := drag.from, drag.to
+		if lo > hi {
+			lo, hi = hi, lo
+		}
+		if lo == hi || drag.sent != s {
+			return // one word is a click, which looks it up
+		}
+		var parts []string
+		for i := lo; i <= hi && i < len(tokens); i++ {
+			if tokens[i].word {
+				parts = append(parts, tokens[i].text)
+			}
+		}
+		if phrase := strings.Join(parts, " "); phrase != "" {
+			a.openExplain(drag.item, drag.sent, drag.index, phrase)
+		}
+	}
+}

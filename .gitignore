@@ -1,0 +1,9 @@
+/build/
+/.mygo/
+mygo_windows_*.syso
+
+# Builds and secrets
+.DS_Store
+mygo-update.key
+mygo-update.pub
+*.p12

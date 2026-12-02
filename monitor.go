@@ -1,0 +1,367 @@
+package main
+
+import (
+	"log"
+	"regexp"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/egoist/mygo"
+
+	"transreader-go/modules/desktop"
+)
+
+// monitor watches the text a user selects in other apps, and hands it to the
+// app: a single word is looked up, a sentence translated.
+//
+// It polls rather than listening for events, as the Python version did: the
+// accessibility API has no notification for "the selection changed" that is
+// both immediate and reliable across apps.
+type monitor struct {
+	app           *app
+	desktop       desktop.System
+	running       bool
+	stop          chan struct{}
+	mu            sync.Mutex
+	lastApp       string
+	lastURL       string
+	fired         string
+	wasDown       bool
+	downAt        time.Time
+	lastUp        time.Time
+	stick         bool // a gesture just ended, so the same text may fire again
+	gestureAt     time.Time
+	lastClipboard string
+	lastSeenApp   string
+	lastSeenText  string
+	lastSeenAt    string
+	lastDecision  string
+	lastLogged    string
+}
+
+var wordRe = regexp.MustCompile(`^[a-zA-Z][a-zA-Z'-]{0,38}$`)
+
+func newMonitor(a *app, sys desktop.System) *monitor {
+	return &monitor{app: a, desktop: sys}
+}
+
+func (m *monitor) isRunning() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.running
+}
+
+func (m *monitor) start() {
+	m.mu.Lock()
+	if m.running {
+		m.mu.Unlock()
+		return
+	}
+	m.running = true
+	m.stop = make(chan struct{})
+	stop := m.stop
+	m.mu.Unlock()
+	go m.loop(stop)
+}
+
+func (m *monitor) halt() {
+	m.mu.Lock()
+	if !m.running {
+		m.mu.Unlock()
+		return
+	}
+	m.running = false
+	close(m.stop)
+	m.mu.Unlock()
+}
+
+// loop polls the selection and the mouse at the configured interval.
+func (m *monitor) loop(stop chan struct{}) {
+	interval := time.Duration(m.app.cfg.MonitorInterval) * time.Millisecond
+	if interval <= 0 {
+		interval = 500 * time.Millisecond
+	}
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	gestureTicker := time.NewTicker(20 * time.Millisecond)
+	defer gestureTicker.Stop()
+
+	gesture := make(chan struct{}, 1)
+	go func() {
+		for {
+			select {
+			case <-stop:
+				return
+			case <-gestureTicker.C:
+				m.watchMouse(gesture)
+			}
+		}
+	}()
+
+	for {
+		select {
+		case <-stop:
+			return
+		case <-gesture:
+			m.stick = true
+		case <-ticker.C:
+			m.poll()
+		}
+	}
+}
+
+// watchMouse reports a selection gesture: a drag held long enough, or a
+// second click quickly after the first, which selects a word or a paragraph.
+func (m *monitor) watchMouse(out chan<- struct{}) {
+	down := m.desktop.MouseDown()
+	now := time.Now()
+	m.mu.Lock()
+	wasDown := m.wasDown
+	m.wasDown = down
+	m.mu.Unlock()
+
+	switch {
+	case down && !wasDown:
+		m.mu.Lock()
+		m.downAt = now
+		m.mu.Unlock()
+	case !down && wasDown:
+		m.mu.Lock()
+		held := now.Sub(m.downAt)
+		rapid := !m.lastUp.IsZero() && now.Sub(m.lastUp) < 500*time.Millisecond
+		m.lastUp = now
+		m.mu.Unlock()
+		if held >= 300*time.Millisecond || rapid {
+			m.mu.Lock()
+			m.gestureAt = now
+			m.mu.Unlock()
+			select {
+			case out <- struct{}{}:
+			default:
+			}
+		}
+	}
+}
+
+// lastSeen reports what the monitor looked at last, for /api/status.
+func (m *monitor) lastSeen() (app, text, at, decision string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.lastSeenApp, m.lastSeenText, m.lastSeenAt, m.lastDecision
+}
+
+// note records what the monitor looked at and what it decided.
+func (m *monitor) note(app, text, decision string) {
+	m.mu.Lock()
+	m.lastSeenApp, m.lastSeenText, m.lastDecision = app, text, decision
+	m.lastSeenAt = time.Now().Format("15:04:05.000")
+	m.mu.Unlock()
+	if decision != "已触发" && decision != m.lastLogged {
+		log.Printf("monitor: %s %q -> %s", app, truncate(text, 40), decision)
+		m.lastLogged = decision
+	}
+}
+
+// poll reads the selection once, and hands it over when it is new and worth
+// translating.
+func (m *monitor) poll() {
+	cfg := m.app.cfg
+
+	app, err := m.desktop.FocusedApp()
+	if err != nil {
+		return
+	}
+	if !m.included(app.Name) {
+		m.note(app.Name, "", "前台应用不在监控列表")
+		m.mu.Lock()
+		if app.Name != m.lastApp {
+			m.lastApp = app.Name
+		}
+		m.mu.Unlock()
+		return
+	}
+	if m.desktop.MouseDown() {
+		m.note(app.Name, "", "正在拖动选择")
+		return // still selecting
+	}
+
+	m.mu.Lock()
+	switched := app.Name != m.lastApp
+	m.lastApp = app.Name
+	stick := m.stick
+	m.stick = false
+	if switched {
+		m.fired = ""
+	} else if stick {
+		m.fired = ""
+	}
+	fired := m.fired
+	m.mu.Unlock()
+	if switched {
+		return // never fire on text that was selected before the switch
+	}
+
+	// Copying is only safe just after the user selected something: a Cmd+C
+	// sent at any other time would replace what they have on the clipboard.
+	m.mu.Lock()
+	fresh := time.Since(m.gestureAt) < 800*time.Millisecond
+	m.mu.Unlock()
+
+	// Clipboard mode: translate what the user copies, in any app.
+	if m.app.cfg.ClipboardTranslateEnabled {
+		if clip := mygo.Clipboard.ReadText(); strings.TrimSpace(clip) != "" && clip != m.lastClipboard {
+			m.lastClipboard = clip
+			m.app.enqueue(strings.TrimSpace(clip), "paste")
+			return
+		}
+	}
+
+	target, err := m.desktop.FocusedTarget(app.PID)
+	var text string
+	if err == nil {
+		text = m.readSelection(app, target, fresh)
+	} else if fresh {
+		if copied, copyErr := m.desktop.CopySelection(app.PID); copyErr == nil {
+			text = copied
+		}
+	}
+	text = strings.TrimSpace(text)
+	if text == "" {
+		m.note(app.Name, "", "没有读到选中文字")
+		return
+	}
+	if len(text) < 2 {
+		m.note(app.Name, text, "太短")
+		return
+	}
+	if text == fired {
+		m.note(app.Name, text, "同一段文字，已处理过")
+		return
+	}
+
+	// A bare URL is not something to translate.
+	lower := strings.ToLower(text)
+	for _, prefix := range []string{"http://", "https://", "ftp://", "www."} {
+		if strings.HasPrefix(lower, prefix) {
+			return
+		}
+	}
+	// Only English: more than half of the characters are ASCII letters.
+	letters := 0
+	for _, r := range text {
+		if r < 128 && ((r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z')) {
+			letters++
+		}
+	}
+	if float64(letters)/float64(len(text)) <= 0.5 {
+		return
+	}
+	if url := m.currentURL(app); url != "" {
+		for _, pattern := range cfg.ExcludedURLs {
+			if pattern != "" && strings.Contains(url, pattern) {
+				return
+			}
+		}
+		m.mu.Lock()
+		m.lastURL = url
+		m.mu.Unlock()
+	}
+
+	m.mu.Lock()
+	m.fired = text
+	m.mu.Unlock()
+
+	m.note(app.Name, text, "已触发")
+	if wordRe.MatchString(text) {
+		log.Printf("monitor: word %q from %s", text, app.Name)
+		m.app.lookUpWord(text, app.Name, m.lastURL)
+		return
+	}
+	if cfg.LongTextThreshold > 0 && len(text) > cfg.LongTextThreshold {
+		if !m.app.confirmLongText(text) {
+			return
+		}
+	}
+	log.Printf("monitor: %d chars from %s", len(text), app.Name)
+	it := m.app.enqueue(text, "selection")
+	m.app.noteSource(it, app.Name, m.lastURL)
+	m.app.watchForCopy(it, text)
+}
+
+// readSelection reads the focused element's selection, falling back to the
+// app's own and then to a copy, as the Python version did.
+func (m *monitor) readSelection(app desktop.App, target desktop.Target, allowCopy bool) string {
+	text, err := target.Text()
+	// A toolbar holds the app's own chrome, as a browser's address bar does:
+	// never translate its text, and never copy it either.
+	if err == nil && text.InToolbar {
+		return ""
+	}
+	// Only a selection counts. An element with nothing selected reports its
+	// whole value instead, which while the user types is just the text in the
+	// box: translating that would fire on every keystroke.
+	if err == nil && !text.WholeValue && strings.TrimSpace(text.Value) != "" {
+		return text.Value
+	}
+	if !allowCopy {
+		return ""
+	}
+	// Web views and Electron apps answer at app level only: copy instead.
+	if copied, err := m.desktop.CopySelection(app.PID); err == nil {
+		return copied
+	}
+	return ""
+}
+
+// currentURL reads the document URL of the frontmost window, which browsers
+// expose through the accessibility API.
+func (m *monitor) currentURL(app desktop.App) string {
+	return m.desktop.DocumentURL(app.PID)
+}
+
+// included reports whether an app is monitored: the list is a whitelist, and
+// an empty list monitors every app.
+func (m *monitor) included(name string) bool {
+	apps := m.app.cfg.IncludedApps
+	if len(apps) == 0 || name == "" {
+		return len(apps) == 0
+	}
+	for _, inc := range apps {
+		if inc == "" {
+			continue
+		}
+		if len(inc) < 6 {
+			if inc == name {
+				return true
+			}
+		} else if strings.Contains(name, inc) {
+			return true
+		}
+	}
+	return false
+}
+
+// applyMonitorState starts or stops monitoring as the config now says.
+func (a *app) applyMonitorState() {
+	if a.monitor == nil {
+		return
+	}
+	if a.cfg.MonitorEnabled {
+		a.monitor.start()
+	} else {
+		a.monitor.halt()
+	}
+}
+
+// toggleMonitor flips monitoring, as the menu item does.
+func (a *app) toggleMonitor() {
+	a.cfg.MonitorEnabled = !a.cfg.MonitorEnabled
+	_ = a.cfg.save()
+	a.applyMonitorState()
+	if a.cfg.MonitorEnabled {
+		a.setStatus("划词监控已开启")
+	} else {
+		a.setStatus("划词监控已关闭")
+	}
+}

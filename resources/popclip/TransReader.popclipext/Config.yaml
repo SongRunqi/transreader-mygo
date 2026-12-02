@@ -1,0 +1,7 @@
+#popclip
+name: TransReader
+icon: icon.png
+actions:
+  - title: 翻译
+    script: transreader.sh
+    after: leave

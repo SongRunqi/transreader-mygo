@@ -1,0 +1,24 @@
+{
+  "name": "TransReader",
+  "identifier": "com.transreader.app",
+  "version": "0.1.0",
+  "out": "build",
+  "urlSchemes": [
+    "transreader"
+  ],
+  "macos": {
+    "infoPlist": {
+      "NSAccessibilityUsageDescription": "TransReader 需要辅助功能权限来监控文本选择（划词翻译）。",
+      "NSAppleEventsUsageDescription": "TransReader 需要通过 AppleScript 获取浏览器当前页面 URL，以支持排除特定网页。",
+      "NSScreenCaptureUsageDescription": "TransReader 需要截屏权限来识别屏幕上的文字并翻译。"
+    },
+    "signingIdentity": "Developer ID Application: RunQi Song (APLSZTYYRA)",
+    "notarize": {
+      "keychainProfile": "transreader"
+    }
+  },
+  "updates": {
+    "publicKey": "NIjohsT2vySCewI6Z/DSZvoqiiCEa/VFbprTWWST2FU=",
+    "github": "SongRunqi/transreader-mygo"
+  }
+}
