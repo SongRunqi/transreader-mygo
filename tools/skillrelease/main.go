@@ -57,7 +57,7 @@ func main() {
 	out := flag.String("out", "dist", "output directory")
 	minApp := flag.String("min-app", "0.2.0", "minimum App version")
 	requires := flag.String("requires",
-		"doctor/v1,translate/v1,word/v1,history.sentences/v1,history.words/v1,history.writing/v1,history.digest/v1,learn.save/v1,learn.due/v1,learn.answer/v1,learn.weak/v1,skill.install/v1",
+		"doctor/v1,translate/v1,word/v1,history.sentences/v1,history.words/v1,history.writing/v1,history.digest/v1,learn.save/v1,learn.due/v1,learn.answer/v1,learn.weak/v1,skill.install/v1,skill.update/v1,skill.print/v1",
 		"comma-separated CLI capabilities the skill needs")
 	keyText := flag.String("key", "", "Ed25519 private key as base64 (default: MYGO_UPDATER_PRIVATE_KEY)")
 	allowUnsigned := flag.Bool("allow-unsigned", false, "write no signature (development only)")
