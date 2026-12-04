@@ -105,7 +105,7 @@ func parseYoudao(word string, data map[string]any) (wordResult, bool) {
 			}
 		}
 	}
-	result.Audio = "https://dict.youdao.com/dictvoice?audio=" + url.QueryEscape(word) + "&type=2"
+	result.Audio = audioURLFor(word)
 
 	// Chinese translations by part of speech.
 	ec := asMap(data["ec"])

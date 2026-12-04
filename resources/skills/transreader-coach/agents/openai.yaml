@@ -1,0 +1,3 @@
+interface:
+  display_name: "TransReader 语法教练"
+  short_description: "根据翻译与查词历史找语法薄弱点，讲解并出同类练习"

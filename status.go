@@ -15,7 +15,9 @@ type statusReport struct {
 	Accessibility   bool     `json:"accessibility"`
 	ScreenRecording bool     `json:"screen_recording"`
 	NativeModule    bool     `json:"native_module"`
+	AppFilterMode   string   `json:"app_filter_mode"`
 	IncludedApps    []string `json:"included_apps"`
+	ExcludedApps    []string `json:"excluded_apps"`
 	ExcludedURLs    []string `json:"excluded_urls"`
 	LastApp         string   `json:"last_app"`
 	LastSeenText    string   `json:"last_seen_text"`
@@ -28,7 +30,9 @@ func (a *app) statusReport() statusReport {
 	report := statusReport{
 		MonitorEnabled:  a.cfg.MonitorEnabled,
 		MonitorInterval: a.cfg.MonitorInterval,
+		AppFilterMode:   a.cfg.AppFilterMode,
 		IncludedApps:    a.cfg.IncludedApps,
+		ExcludedApps:    a.cfg.ExcludedApps,
 		ExcludedURLs:    a.cfg.ExcludedURLs,
 		NativeModule:    a.desktop != nil,
 	}

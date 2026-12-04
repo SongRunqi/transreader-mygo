@@ -1,0 +1,261 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+	"time"
+)
+
+// cliChunkList is the analysis block in a sentence the CLI writes. It is a
+// named type so a compact sentence can leave it out.
+type cliChunkList struct {
+	Chunks []Chunk `json:"chunks"`
+}
+
+// cliSentence is the sentence shape of the CLI: the history's Sentence, with
+// the grammar tree left out when the caller asked for a compact response.
+type cliSentence struct {
+	EN           string        `json:"en"`
+	ZH           string        `json:"zh"`
+	Structure    string        `json:"structure"`
+	Tense        string        `json:"tense"`
+	Tip          string        `json:"tip"`
+	Analysis     *cliChunkList `json:"analysis,omitempty"`
+	Explanations []Explanation `json:"explanations,omitempty"`
+}
+
+func sentenceForCLI(s Sentence, compact bool) cliSentence {
+	out := cliSentence{
+		EN: s.EN, ZH: s.ZH, Structure: s.Structure, Tense: s.Tense, Tip: s.Tip,
+		Explanations: s.Explanations,
+	}
+	if !compact {
+		out.Analysis = &cliChunkList{Chunks: s.Analysis.Chunks}
+	}
+	return out
+}
+
+func sentencesForCLI(sentences []Sentence, compact bool) []cliSentence {
+	out := make([]cliSentence, 0, len(sentences))
+	for _, s := range sentences {
+		out = append(out, sentenceForCLI(s, compact))
+	}
+	return out
+}
+
+// cmdTranslate translates text and records it in the history unless
+// --no-save is given, so a skill can find what it translated last time.
+func cmdTranslate(c *cliContext, args []string) (any, []string, error) {
+	fs := c.flagSet("translate")
+	mode := fs.String("mode", "", "read or analyze")
+	file := fs.String("f", "", "read the text from a file, or - for stdin")
+	timeout := fs.Int("timeout", 0, "seconds to wait for the provider")
+	noSave := fs.Bool("no-save", false, "do not add the translation to the history")
+	source := fs.String("source", "cli", "source app recorded with the history entry")
+	compact := fs.Bool("compact", false, "leave out the grammar tree")
+	if err := c.parse(fs, args); err != nil {
+		return nil, nil, err
+	}
+	if *mode != "" && *mode != "read" && *mode != "analyze" {
+		return nil, nil, cliErrorHint("usage", "--mode 只能是 read 或 analyze", "")
+	}
+
+	text, err := readCLIText(fs.Args(), *file)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	cfg := loadConfig()
+	if *mode != "" {
+		cfg.DisplayMode = *mode
+	}
+	if cfg.apiKey() == "" {
+		return nil, nil, cliErrorHint("no_api_key",
+			fmt.Sprintf("未配置 %s 的 API Key", cfg.provider().Name),
+			"在 TransReader 设置里填写，或修改 "+configPath())
+	}
+	client, err := newChatClient(cfg)
+	if err != nil {
+		return nil, nil, cliErrorHint("config", "代理设置无效："+err.Error(), "")
+	}
+	if *timeout <= 0 {
+		*timeout = int(cfg.timeout() / time.Second)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(*timeout)*time.Second)
+	defer cancel()
+
+	start := time.Now()
+	sentences, err := translateText(ctx, cfg, client, text)
+	elapsed := time.Since(start)
+	if err != nil {
+		return nil, nil, translateCLIError(err)
+	}
+
+	data := map[string]any{
+		"at":         start.Format(time.RFC3339),
+		"source":     *source,
+		"provider":   cfg.providerName(),
+		"model":      cfg.model(),
+		"elapsedMs":  elapsed.Milliseconds(),
+		"sentences":  sentencesForCLI(sentences, *compact),
+		"characters": len([]rune(text)),
+	}
+
+	var warnings []string
+	if !*noSave {
+		store, openErr := openHistory()
+		if openErr != nil {
+			warnings = append(warnings, "翻译完成，但历史库打不开："+openErr.Error())
+		} else {
+			id, saveErr := store.saveTranslation(start, sentences, *source, "", elapsed)
+			_ = store.close()
+			if saveErr != nil {
+				warnings = append(warnings, "翻译完成，但写入历史失败："+saveErr.Error())
+			} else {
+				data["id"] = id
+			}
+		}
+	}
+	return data, warnings, nil
+}
+
+// cmdWord looks a word up with Youdao first, as the popup does.
+func cmdWord(c *cliContext, args []string) (any, []string, error) {
+	fs := c.flagSet("word")
+	noSave := fs.Bool("no-save", false, "do not add the lookup to the history")
+	youdaoOnly := fs.Bool("youdao-only", false, "do not fall back to the model")
+	aiOnly := fs.Bool("ai-only", false, "skip Youdao")
+	if err := c.parse(fs, args); err != nil {
+		return nil, nil, err
+	}
+	if fs.NArg() != 1 {
+		return nil, nil, cliErrorHint("usage", "用法：transreader word <word>", "")
+	}
+	word := strings.TrimSpace(fs.Arg(0))
+	if word == "" {
+		return nil, nil, cliErrorHint("usage", "单词为空", "")
+	}
+	if !wordRe.MatchString(word) {
+		return nil, nil, cliErrorHint("not_a_word", "这不是一个英文单词："+word, "句子请用 transreader translate")
+	}
+
+	cfg := loadConfig()
+	client, err := newChatClient(cfg)
+	if err != nil {
+		return nil, nil, cliErrorHint("config", "代理设置无效："+err.Error(), "")
+	}
+
+	var result wordResult
+	switch {
+	case *aiOnly:
+		result = aiLookup(context.Background(), cfg, client, word)
+	case *youdaoOnly:
+		if r, ok := youdaoLookup(context.Background(), cfg, word); ok {
+			result = r
+		} else {
+			return nil, nil, cliErrorf("not_found", "有道没有找到这个词：%s", word)
+		}
+	default:
+		result = lookupWord(context.Background(), cfg, client, word)
+	}
+	if result.Error != "" {
+		return nil, nil, cliErrorHint("provider", result.Error, "检查 API Key、网络或代理设置")
+	}
+
+	at := time.Now()
+	meanings := result.Meanings
+	if meanings == nil {
+		meanings = []wordMeaning{}
+	}
+	examples := result.Examples
+	if examples == nil {
+		examples = []wordExample{}
+	}
+	synonyms := result.Synonyms
+	if synonyms == nil {
+		synonyms = []string{}
+	}
+	relWords := result.RelWords
+	if relWords == nil {
+		relWords = []string{}
+	}
+	data := map[string]any{
+		"at":        at.Format(time.RFC3339),
+		"word":      result.Word,
+		"phonetic":  result.Phonetic,
+		"audio":     result.Audio,
+		"meanings":  meanings,
+		"examples":  examples,
+		"synonyms":  synonyms,
+		"rel_words": relWords,
+		"source":    result.Source,
+	}
+	var warnings []string
+	if !*noSave {
+		store, openErr := openHistory()
+		if openErr != nil {
+			warnings = append(warnings, "查词完成，但历史库打不开："+openErr.Error())
+		} else {
+			saveErr := store.saveWordLookup(at, result, "cli", "")
+			_ = store.close()
+			if saveErr != nil {
+				warnings = append(warnings, "查词完成，但写入历史失败："+saveErr.Error())
+			}
+		}
+	}
+	return data, warnings, nil
+}
+
+// readCLIText gets the text from the arguments, a file, or stdin.
+func readCLIText(args []string, file string) (string, error) {
+	var text string
+	switch {
+	case len(args) > 0:
+		text = strings.Join(args, " ")
+	case file == "-":
+		data, err := io.ReadAll(io.LimitReader(os.Stdin, 8<<20))
+		if err != nil {
+			return "", cliErrorf("io", "读 stdin 失败：%s", err.Error())
+		}
+		text = string(data)
+	case file != "":
+		data, err := os.ReadFile(file)
+		if err != nil {
+			return "", cliErrorf("io", "读文件失败：%s", err.Error())
+		}
+		text = string(data)
+	default:
+		stat, _ := os.Stdin.Stat()
+		if stat != nil && stat.Mode()&os.ModeCharDevice == 0 {
+			data, err := io.ReadAll(io.LimitReader(os.Stdin, 8<<20))
+			if err != nil {
+				return "", cliErrorf("io", "读 stdin 失败：%s", err.Error())
+			}
+			text = string(data)
+		}
+	}
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return "", cliErrorHint("usage", "没有要翻译的文本", `用法：transreader translate "text" 或 pbpaste | transreader translate -`)
+	}
+	return text, nil
+}
+
+func translateCLIError(err error) error {
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		return cliErrorHint("timeout", "请求超时", "用 --timeout 增加等待时间")
+	case errors.Is(err, context.Canceled):
+		return cliErrorf("canceled", "请求已取消")
+	default:
+		var ce *cliError
+		if errors.As(err, &ce) {
+			return ce
+		}
+		return cliErrorHint("provider", err.Error(), "检查 API Key、网络或服务商状态")
+	}
+}

@@ -82,6 +82,7 @@ func (h *history) init() error {
 	defer h.mu.Unlock()
 	_, err := h.db.Exec(`
 		PRAGMA journal_mode=WAL;
+		PRAGMA busy_timeout=5000;
 		CREATE TABLE IF NOT EXISTS translations (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
 			timestamp REAL NOT NULL,
@@ -104,6 +105,89 @@ func (h *history) init() error {
 		CREATE INDEX IF NOT EXISTS idx_translations_timestamp ON translations(timestamp);
 		CREATE INDEX IF NOT EXISTS idx_word_lookups_timestamp ON word_lookups(timestamp);
 		CREATE INDEX IF NOT EXISTS idx_word_lookups_word ON word_lookups(word);
+
+		-- The learning records are new tables: the Python version shares this
+		-- file, so the tables it writes are never altered.
+		CREATE TABLE IF NOT EXISTS study_sessions (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			created_at REAL NOT NULL,
+			kind TEXT NOT NULL,
+			range_from TEXT DEFAULT '',
+			range_to TEXT DEFAULT '',
+			summary TEXT DEFAULT '',
+			model TEXT DEFAULT '',
+			payload TEXT NOT NULL,
+			schema_version INTEGER NOT NULL DEFAULT 1
+		);
+		CREATE TABLE IF NOT EXISTS weak_points (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			session_id INTEGER REFERENCES study_sessions(id) ON DELETE SET NULL,
+			tag TEXT NOT NULL,
+			label TEXT NOT NULL DEFAULT '',
+			severity INTEGER NOT NULL DEFAULT 3,
+			confidence REAL NOT NULL DEFAULT 0.5,
+			status TEXT NOT NULL DEFAULT 'active',
+			note TEXT DEFAULT '',
+			evidence TEXT NOT NULL DEFAULT '{}',
+			created_at REAL NOT NULL,
+			updated_at REAL NOT NULL
+		);
+		CREATE TABLE IF NOT EXISTS lessons (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			session_id INTEGER REFERENCES study_sessions(id) ON DELETE SET NULL,
+			weak_point_id INTEGER REFERENCES weak_points(id) ON DELETE SET NULL,
+			tag TEXT NOT NULL,
+			title TEXT NOT NULL,
+			body TEXT NOT NULL,
+			example_ids TEXT NOT NULL DEFAULT '[]',
+			created_at REAL NOT NULL
+		);
+		CREATE TABLE IF NOT EXISTS quizzes (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			session_id INTEGER REFERENCES study_sessions(id) ON DELETE SET NULL,
+			lesson_id INTEGER REFERENCES lessons(id) ON DELETE SET NULL,
+			weak_point_id INTEGER REFERENCES weak_points(id) ON DELETE SET NULL,
+			tag TEXT NOT NULL,
+			type TEXT NOT NULL,
+			prompt TEXT NOT NULL,
+			options TEXT NOT NULL DEFAULT '[]',
+			answer TEXT NOT NULL,
+			explanation TEXT NOT NULL DEFAULT '',
+			source_sentence_id INTEGER,
+			difficulty INTEGER NOT NULL DEFAULT 2,
+			due_at REAL NOT NULL,
+			interval_days INTEGER NOT NULL DEFAULT 0,
+			ease REAL NOT NULL DEFAULT 2.5,
+			streak INTEGER NOT NULL DEFAULT 0,
+			lapses INTEGER NOT NULL DEFAULT 0,
+			created_at REAL NOT NULL
+		);
+		CREATE TABLE IF NOT EXISTS quiz_attempts (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			quiz_id INTEGER NOT NULL REFERENCES quizzes(id) ON DELETE CASCADE,
+			answer TEXT NOT NULL,
+			correct INTEGER NOT NULL,
+			feedback TEXT NOT NULL DEFAULT '',
+			created_at REAL NOT NULL
+		);
+		CREATE TABLE IF NOT EXISTS writing_reviews (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			timestamp REAL NOT NULL,
+			original TEXT NOT NULL,
+			corrected TEXT NOT NULL,
+			notes TEXT NOT NULL,
+			source_app TEXT DEFAULT '',
+			created_at TEXT DEFAULT (datetime('now', 'localtime'))
+		);
+		CREATE TABLE IF NOT EXISTS meta (
+			key TEXT PRIMARY KEY,
+			value TEXT NOT NULL
+		);
+		CREATE INDEX IF NOT EXISTS idx_weak_points_tag ON weak_points(tag);
+		CREATE INDEX IF NOT EXISTS idx_quizzes_due ON quizzes(due_at);
+		CREATE INDEX IF NOT EXISTS idx_quiz_attempts_quiz ON quiz_attempts(quiz_id);
+		CREATE INDEX IF NOT EXISTS idx_study_sessions_created ON study_sessions(created_at);
+		CREATE INDEX IF NOT EXISTS idx_writing_reviews_timestamp ON writing_reviews(timestamp);
 	`)
 	return err
 }

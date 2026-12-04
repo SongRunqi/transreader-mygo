@@ -24,17 +24,19 @@ func (a *app) wordCard(c *ui.Context, pal palette, it *item) {
 				return
 			}
 
-			// The word, its phonetics and the button that saves it, wrapping
-			// in a narrow window.
-			ui.Row(c).Wrap().Gap(10).AlignItems(ui.Baseline).Children(func() {
+			// The word, its phonetics and the two marks that act on it: say it
+			// aloud, and keep it. The star fills in gold once the word is kept.
+			saved := a.isSaved(w.Word)
+			ui.Row(c).Wrap().Gap(10).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, w.Word).Font(fontSerif).FontSize(22).FontWeight(600).TextColor(pal.text)
 				if w.Phonetic != "" {
-					ui.Text(c, w.Phonetic).FontSize(12).TextColor(pal.muted)
+					ui.Text(c, plainText(w.Phonetic)).FontSize(12).TextColor(pal.muted)
 				}
 				ui.Spacer(c)
-				if ui.Button(c, "加入词库").Clicked() {
-					a.addVocab(w, it.Text)
+				if iconButton(c, pal, iconVolume, "播放发音", pal.muted) {
+					a.pronounce(*w)
 				}
+				starButton(c, pal, saved, func() { a.toggleVocab(w, it.Text) })
 			})
 
 			for _, meaning := range w.Meanings {
@@ -189,6 +191,9 @@ func (a *app) vocabView(c *ui.Context, pal palette) {
 								ui.Text(c, plainText(w.ZH)).FontSize(12).TextColor(pal.text).Grow(1)
 							} else {
 								ui.Spacer(c)
+							}
+							if iconButton(c, pal, iconVolume, "播放发音", pal.muted) {
+								a.pronounce(wordResult{Word: word})
 							}
 							if ui.Button(c, "删除").Clicked() {
 								_, _ = a.vocab.remove(word)

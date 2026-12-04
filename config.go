@@ -69,7 +69,9 @@ type Config struct {
 	// Selection monitoring.
 	MonitorEnabled  bool     `json:"monitor_enabled"`
 	MonitorInterval int      `json:"monitor_interval"` // milliseconds
+	AppFilterMode   string   `json:"app_filter_mode"`  // "include" or "exclude"
 	IncludedApps    []string `json:"included_apps"`
+	ExcludedApps    []string `json:"excluded_apps"`
 	ExcludedURLs    []string `json:"excluded_urls"`
 
 	// Notification toggles.
@@ -83,9 +85,17 @@ type Config struct {
 	DebugMode                 bool   `json:"debug_mode"`
 	Thinking                  *bool  `json:"thinking"`
 	VocabFile                 string `json:"vocab_file"`
+
+	// WritingReviewEnabled keeps the grammar fixes made by the writing assist,
+	// which are the clearest evidence of the grammar the user gets wrong. It is
+	// off by default: the corrections hold text the user was writing.
+	WritingReviewEnabled bool `json:"writing_review_enabled"`
 }
 
 func configDir() string {
+	if dir := strings.TrimSpace(os.Getenv("TR_CONFIG_DIR")); dir != "" {
+		return dir
+	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		home = "."
@@ -110,7 +120,8 @@ func loadConfig() *Config {
 		Port:              15487,
 		LongTextThreshold: 500,
 		MonitorInterval:   500,
-		VocabFile:         "~/.transreader/vocab.canvas",
+		AppFilterMode:     "include",
+		VocabFile:         filepath.Join(configDir(), "vocab.canvas"),
 	}
 	data, err := os.ReadFile(configPath())
 	if err == nil {
@@ -121,6 +132,9 @@ func loadConfig() *Config {
 	}
 	if cfg.CustomModels == nil {
 		cfg.CustomModels = map[string]string{}
+	}
+	if cfg.AppFilterMode != "exclude" {
+		cfg.AppFilterMode = "include"
 	}
 	for k, v := range defaultShortcuts {
 		if _, ok := cfg.Shortcuts[k]; !ok {
@@ -144,7 +158,9 @@ func (c *Config) save() error {
 	raw["shortcuts"] = c.Shortcuts
 	raw["monitor_enabled"] = c.MonitorEnabled
 	raw["monitor_interval"] = c.MonitorInterval
+	raw["app_filter_mode"] = c.AppFilterMode
 	raw["included_apps"] = c.IncludedApps
+	raw["excluded_apps"] = c.ExcludedApps
 	raw["excluded_urls"] = c.ExcludedURLs
 	raw["proxy_enabled"] = c.ProxyEnabled
 	raw["proxy_type"] = c.ProxyType
@@ -157,6 +173,7 @@ func (c *Config) save() error {
 	raw["notify_on_translation_done"] = c.NotifyOnTranslationDone
 	raw["clipboard_translate_enabled"] = c.ClipboardTranslateEnabled
 	raw["thinking"] = c.Thinking != nil && *c.Thinking
+	raw["writing_review_enabled"] = c.WritingReviewEnabled
 	out, err := json.MarshalIndent(raw, "", "  ")
 	if err != nil {
 		return err
@@ -236,6 +253,10 @@ func (c *Config) vocabPath() string {
 	}
 	return c.VocabFile
 }
+
+// appsExcluded reports whether the app lists name the apps not to monitor,
+// rather than the apps to monitor.
+func (c *Config) appsExcluded() bool { return c.AppFilterMode == "exclude" }
 
 // shortcut returns the saved shortcut for an action, defaulting to the
 // built-in one.

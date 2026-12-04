@@ -59,6 +59,7 @@ type app struct {
 	explain   *explainState
 	wordDrag  wordDrag
 	wordPop   *wordPopState
+	audio     audioPlayer
 	demoStop  chan struct{}
 	scroll    ui.ScrollState
 	quitting  bool // the app is on its way out: let the windows close
@@ -78,6 +79,9 @@ type app struct {
 	themeMode    int // 0 follows the system, 1 light, 2 dark
 	collapsed    map[string]bool
 	status       string
+	installOpen  bool
+	installBusy  bool
+	installMsg   string
 	cancels      map[int64]context.CancelFunc
 	words        []vocabEntry
 	history      []historyEntry

@@ -68,22 +68,6 @@ func (a *app) sentenceCard(c *ui.Context, pal palette, it *item, part *cardPart,
 		return
 	}
 
-	// The retranslate button on the card's top right, shown on hover as the
-	// page showed it.
-	btn := ui.Row(c).Absolute().Top(10).Right(0).Padding(3, 6).Radius(5).
-		Center().Cursor(ui.CursorPointer).Tooltip("重新翻译")
-	if card.Hovered() {
-		btn.Opacity(0.5)
-	} else {
-		btn.Opacity(0)
-	}
-	btn.Children(func() {
-		ui.Icon(c, iconArrowRepeat).FontSize(12).TextColor(pal.muted)
-	})
-	if btn.Clicked() && s.EN != "" {
-		a.enqueue(s.EN, "retranslate")
-	}
-
 	// A selection in the card asks about itself: the panel under it explains
 	// the part the reader chose.
 	if selected := selectedText(card); selected != "" {

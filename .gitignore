@@ -7,3 +7,6 @@ mygo_windows_*.syso
 mygo-update.key
 mygo-update.pub
 *.p12
+
+# Skill release artifacts
+/dist/

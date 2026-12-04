@@ -53,6 +53,15 @@ var playSVG []byte
 //go:embed icons/arrow-repeat.svg
 var arrowRepeatSVG []byte
 
+//go:embed icons/star.svg
+var starSVG []byte
+
+//go:embed icons/star-fill.svg
+var starFillSVG []byte
+
+//go:embed icons/volume-up-fill.svg
+var volumeSVG []byte
+
 var (
 	iconClipboard    = ui.MustParseSVG(clipboardSVG)
 	iconPin          = ui.MustParseSVG(pinSVG)
@@ -69,4 +78,7 @@ var (
 	iconCheck        = ui.MustParseSVG(checkSVG)
 	iconPlay         = ui.MustParseSVG(playSVG)
 	iconArrowRepeat  = ui.MustParseSVG(arrowRepeatSVG)
+	iconStar         = ui.MustParseSVG(starSVG)
+	iconStarFill     = ui.MustParseSVG(starFillSVG)
+	iconVolume       = ui.MustParseSVG(volumeSVG)
 )

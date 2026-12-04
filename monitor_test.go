@@ -7,13 +7,14 @@ import (
 	"transreader-go/modules/desktop"
 )
 
-func TestIncludedAppsIsAWhitelist(t *testing.T) {
+func TestMonitorAppsInclude(t *testing.T) {
 	a := newApp(loadConfig())
 	m := &monitor{app: a}
+	a.cfg.AppFilterMode = "include"
 
 	a.cfg.IncludedApps = nil
-	if !m.included("Anything") {
-		t.Error("an empty list should monitor every app")
+	if !m.monitored(desktop.App{Name: "Anything"}) {
+		t.Error("an empty include list should monitor every app")
 	}
 	a.cfg.IncludedApps = []string{"Safari", "Google Chrome", "Brave Browser"}
 	cases := map[string]bool{
@@ -24,9 +25,37 @@ func TestIncludedAppsIsAWhitelist(t *testing.T) {
 		"Notes":         false,
 	}
 	for name, want := range cases {
-		if got := m.included(name); got != want {
-			t.Errorf("included(%q) = %v, want %v", name, got, want)
+		if got := m.monitored(desktop.App{Name: name}); got != want {
+			t.Errorf("monitored(%q) = %v, want %v", name, got, want)
 		}
+	}
+	if !m.monitored(desktop.App{Name: "Google Chrome", BundleID: "com.google.Chrome"}) {
+		t.Error("an app in the list was not monitored")
+	}
+}
+
+func TestMonitorAppsExclude(t *testing.T) {
+	a := newApp(loadConfig())
+	m := &monitor{app: a}
+	a.cfg.AppFilterMode = "exclude"
+
+	a.cfg.ExcludedApps = nil
+	if !m.monitored(desktop.App{Name: "Anything"}) {
+		t.Error("an empty exclude list should monitor every app")
+	}
+	a.cfg.ExcludedApps = []string{"Safari", "com.apple.Notes"}
+	cases := map[string]bool{
+		"Safari": false,
+		"Notes":  true,
+		"Editor": true,
+	}
+	for name, want := range cases {
+		if got := m.monitored(desktop.App{Name: name}); got != want {
+			t.Errorf("monitored(%q) = %v, want %v", name, got, want)
+		}
+	}
+	if m.monitored(desktop.App{Name: "Notes", BundleID: "com.apple.Notes"}) {
+		t.Error("an excluded bundle identifier was monitored")
 	}
 }
 
@@ -61,12 +90,15 @@ func TestEnglishRatio(t *testing.T) {
 // interface leaves the rest to the real module, unused here.
 type fakeDesktop struct {
 	desktop.System
-	copied    string
-	calls     int
-	app       desktop.App
-	text      desktop.Text
-	textErr   error
-	mouseDown bool
+	copied       string
+	calls        int
+	app          desktop.App
+	text         desktop.Text
+	textErr      error
+	mouseDown    bool
+	runningApps  []desktop.App
+	browserPages []desktop.BrowserPage
+	browserErr   error
 }
 
 func (f *fakeDesktop) CopySelection(pid int) (string, error) {
@@ -74,9 +106,16 @@ func (f *fakeDesktop) CopySelection(pid int) (string, error) {
 	return f.copied, nil
 }
 
+func (f *fakeDesktop) Trusted(desktop.Permission) bool  { return true }
 func (f *fakeDesktop) FocusedApp() (desktop.App, error) { return f.app, nil }
 func (f *fakeDesktop) MouseDown() bool                  { return f.mouseDown }
 func (f *fakeDesktop) DocumentURL(int) string           { return "" }
+func (f *fakeDesktop) RunningApps() ([]desktop.App, error) {
+	return f.runningApps, nil
+}
+func (f *fakeDesktop) BrowserPages() ([]desktop.BrowserPage, error) {
+	return f.browserPages, f.browserErr
+}
 
 func (f *fakeDesktop) FocusedTarget(int) (desktop.Target, error) {
 	return fakeTarget{text: f.text, err: f.textErr}, nil

@@ -39,6 +39,16 @@ type App struct {
 	BundleID string
 }
 
+// BrowserPage is a page open in a tab of a browser.
+type BrowserPage struct {
+	// App is the name of the browser, such as "Safari".
+	App string
+	// Title is the page's title, as the tab shows it.
+	Title string
+	// URL is the page's address.
+	URL string
+}
+
 // Bounds is a rectangle on the screen, in points, with its origin at the top
 // left corner of the primary display, as the system reports windows.
 type Bounds struct {
@@ -88,6 +98,9 @@ type System interface {
 
 	// FocusedApp returns the frontmost application.
 	FocusedApp() (App, error)
+	// RunningApps returns the applications running with a Dock icon, sorted by
+	// name: what the settings page offers to monitor or to exclude.
+	RunningApps() ([]App, error)
 	// FindApp returns a running application by bundle identifier, which is how
 	// the permission guide finds System Settings. It returns ErrNoTarget when
 	// the app does not run.
@@ -116,6 +129,10 @@ type System interface {
 	// DocumentURL returns the URL of an app's frontmost window, such as the
 	// page a browser shows, or "" when it has none.
 	DocumentURL(pid int) string
+	// BrowserPages returns the pages open in the tabs of the browsers that
+	// are running and tell AppleScript their tabs, such as Safari and Chrome.
+	// The first call may ask the user to allow controlling each browser.
+	BrowserPages() ([]BrowserPage, error)
 
 	// MouseDown reports whether the left mouse button is held, to tell a
 	// selection gesture from a bare click.

@@ -164,8 +164,12 @@ func (m *monitor) poll() {
 	if err != nil {
 		return
 	}
-	if !m.included(app.Name) {
-		m.note(app.Name, "", "前台应用不在监控列表")
+	if !m.monitored(app) {
+		reason := "前台应用不在监控列表"
+		if cfg.appsExcluded() {
+			reason = "前台应用在排除列表"
+		}
+		m.note(app.Name, "", reason)
 		m.mu.Lock()
 		if app.Name != m.lastApp {
 			m.lastApp = app.Name
@@ -324,22 +328,38 @@ func (m *monitor) currentURL(app desktop.App) string {
 	return m.desktop.DocumentURL(app.PID)
 }
 
-// included reports whether an app is monitored: the list is a whitelist, and
-// an empty list monitors every app.
-func (m *monitor) included(name string) bool {
-	apps := m.app.cfg.IncludedApps
-	if len(apps) == 0 || name == "" {
-		return len(apps) == 0
+// monitored reports whether an app is monitored: an include list is a
+// whitelist, an exclude list a blacklist, and an empty list leaves every app
+// as it is.
+func (m *monitor) monitored(app desktop.App) bool {
+	cfg := m.app.cfg
+	if cfg.appsExcluded() {
+		return !matchesApp(app, cfg.ExcludedApps)
 	}
-	for _, inc := range apps {
-		if inc == "" {
+	if len(cfg.IncludedApps) == 0 {
+		return true
+	}
+	return matchesApp(app, cfg.IncludedApps)
+}
+
+// matchesApp reports whether an app is one the list names, by name or bundle
+// identifier. A name of six characters or more may be part of the app's, so
+// "Chrome" finds "Google Chrome".
+func matchesApp(app desktop.App, list []string) bool {
+	if app.Name == "" {
+		return false
+	}
+	name := strings.ToLower(app.Name)
+	bundle := strings.ToLower(app.BundleID)
+	for _, want := range list {
+		want = strings.ToLower(strings.TrimSpace(want))
+		if want == "" {
 			continue
 		}
-		if len(inc) < 6 {
-			if inc == name {
-				return true
-			}
-		} else if strings.Contains(name, inc) {
+		if want == name || (bundle != "" && want == bundle) {
+			return true
+		}
+		if len(want) >= 6 && (strings.Contains(name, want) || (bundle != "" && strings.Contains(bundle, want))) {
 			return true
 		}
 	}

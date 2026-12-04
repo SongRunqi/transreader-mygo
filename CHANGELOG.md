@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.0
+
+- 新增命令行 `transreader`：翻译、查词、历史摘要、学习记录，全部 JSON 输出
+- `history digest` 聚合 30 天语法与生词画像，区分接触量、追问、写作错误与练习正确率
+- `learn save/due/answer/weak`：诊断、讲解、练习、作答与间隔复习写回 SQLite
+- 自带 `transreader-coach` skill，安装到 `~/.agents/skills` 并链接各 Agent 目录
+- 菜单栏与设置页新增命令行/Skill 安装入口；写作纠错记录可选入库
+- Skill 独立发版：`skill-v*` tag、签名 manifest、`skill check/update/rollback/pin`
+- Skill 更新前校验 CLI capability 与最低 App 版本；App 升级不覆盖已安装的新版 skill
+
 ## 0.1.2
 
 - 设置页可录制全局快捷键，保存后立即生效；Esc 取消，Delete 恢复默认

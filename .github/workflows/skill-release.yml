@@ -1,0 +1,83 @@
+name: Skill release
+
+# Push a tag such as skill-v1.4.0 to publish a skill release independently of
+# the app. The tag must match resources/skills/transreader-coach/VERSION.
+# Assets: transreader-coach-<version>.zip, skill-manifest.json and its .sig.
+# The same run force-pushes the manifest to the skill-latest branch, which is
+# what transreader skill check reads, so releases/latest stays the app's.
+on:
+  push:
+    tags: ["skill-v*"]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: skill-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      - name: Check the tag and the skill version
+        run: |
+          version="${GITHUB_REF_NAME#skill-v}"
+          file_version="$(tr -d '[:space:]' < resources/skills/transreader-coach/VERSION)"
+          if [ "$version" != "$file_version" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match VERSION $file_version"
+            exit 1
+          fi
+          go test ./tools/skillrelease
+
+      - name: Build the signed artifacts
+        env:
+          MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
+        run: |
+          version="${GITHUB_REF_NAME#skill-v}"
+          go run ./tools/skillrelease \
+            -version "$version" \
+            -tag "$GITHUB_REF_NAME" \
+            -repo "$GITHUB_REPOSITORY" \
+            -out dist
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="${GITHUB_REF_NAME#skill-v}"
+          # A rerun replaces the release of this tag; the tag itself stays.
+          gh release delete "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag=false || true
+          prerelease=()
+          case "$version" in *-*) prerelease=(--prerelease) ;; esac
+          gh release create "$GITHUB_REF_NAME" \
+            dist/transreader-coach-"$version".zip \
+            dist/skill-manifest.json \
+            dist/skill-manifest.json.sig \
+            --repo "$GITHUB_REPOSITORY" \
+            --verify-tag \
+            --title "TransReader skill $version" \
+            --notes "Skill $version for TransReader. Install or update with: transreader skill update" \
+            "${prerelease[@]}"
+
+      - name: Move the skill-latest manifest branch
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          work="$RUNNER_TEMP/skill-latest"
+          mkdir -p "$work"
+          cp dist/skill-manifest.json dist/skill-manifest.json.sig "$work/"
+          cd "$work"
+          git init -q -b skill-latest
+          git add skill-manifest.json skill-manifest.json.sig
+          git -c user.name="github-actions[bot]" \
+              -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+              commit -q -m "skill manifest $GITHUB_REF_NAME"
+          git push -f "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" skill-latest

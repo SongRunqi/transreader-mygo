@@ -94,9 +94,11 @@ func (a *app) writingAssist() {
 		}
 	}
 
+	var fixed []Sentence
 	err = a.cfg.translateStreamWith(ctx, a.client, text, prompt, func(u StreamUpdate) {
 		switch {
 		case u.Final != nil:
+			fixed = append(fixed, *u.Final)
 			replace(strings.TrimSpace(u.Final.EN))
 		case u.HasEN:
 			replace(strings.TrimSpace(u.EN))
@@ -105,6 +107,23 @@ func (a *app) writingAssist() {
 	if err != nil {
 		log.Printf("writing assist failed: %v", err)
 		a.setStatus("写作辅助失败：" + err.Error())
+	} else if !chinese && a.cfg.WritingReviewEnabled && a.store != nil && len(fixed) > 0 {
+		// A grammar fix is evidence of what the reader gets wrong when writing,
+		// which reading history cannot show.
+		sources := splitSourceSentences(text)
+		for i, s := range fixed {
+			original := text
+			if i < len(sources) {
+				original = sources[i]
+			}
+			notes := make([]writingNote, 0, len(s.Analysis.Chunks))
+			for _, ch := range s.Analysis.Chunks {
+				notes = append(notes, writingNote{Type: ch.Role, To: ch.EN, Reason: ch.ZH})
+			}
+			if err := a.store.saveWritingReview(time.Now(), original, s.EN, notes, app.Name); err != nil {
+				log.Printf("writing review: saving failed: %v", err)
+			}
+		}
 	}
 	if printed == "" && err == nil {
 		a.setStatus("写作辅助没有返回内容")

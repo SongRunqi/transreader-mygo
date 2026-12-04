@@ -13,6 +13,7 @@ type palette struct {
 	primary, accentLight, orange, orangeBorder      ui.Color
 	roleS, roleV, roleO, roleA, roleD, roleC        ui.Color
 	roleAp, roleCj, tense                           ui.Color
+	star                                            ui.Color
 	shadow                                          ui.Color
 	hoverRow, selectionBorder                       ui.Color
 }
@@ -39,6 +40,7 @@ func paletteFor(dark bool) palette {
 			roleAp:       ui.Hex("#D0B86A"),
 			roleCj:       ui.Hex("#9A9890"),
 			tense:        ui.Hex("#74B5B7"),
+			star:         ui.Hex("#E8B84B"),
 			shadow:       ui.RGBA(0, 0, 0, 0.15),
 			hoverRow:     ui.RGBA(255, 255, 255, 0.04),
 		}
@@ -63,6 +65,7 @@ func paletteFor(dark bool) palette {
 		roleAp:       ui.Hex("#A6873A"),
 		roleCj:       ui.Hex("#7A7872"),
 		tense:        ui.Hex("#4A8B8D"),
+		star:         ui.Hex("#DDA324"),
 		shadow:       ui.RGBA(44, 42, 37, 0.04),
 		hoverRow:     ui.RGBA(0, 0, 0, 0.04),
 	}

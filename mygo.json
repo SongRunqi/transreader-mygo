@@ -1,7 +1,7 @@
 {
   "name": "TransReader",
   "identifier": "com.transreader.app",
-  "version": "0.1.2",
+  "version": "0.2.0",
   "out": "build",
   "urlSchemes": [
     "transreader"
@@ -20,5 +20,8 @@
   "updates": {
     "publicKey": "NIjohsT2vySCewI6Z/DSZvoqiiCEa/VFbprTWWST2FU=",
     "github": "SongRunqi/transreader-mygo"
+  },
+  "skillUpdates": {
+    "manifestURL": "https://raw.githubusercontent.com/SongRunqi/transreader-mygo/skill-latest/skill-manifest.json"
   }
 }

@@ -2,6 +2,7 @@ package main
 
 import (
 	"log"
+	"os"
 	"strconv"
 	"strings"
 
@@ -18,6 +19,15 @@ import (
 var updaterReady bool
 
 func main() {
+	// A subcommand runs headless, without a window, tray or global shortcuts:
+	// the same binary is the command line tool the skill calls.
+	if handled, code := runCLI(os.Args[1:]); handled {
+		os.Exit(code)
+	}
+	runGUI()
+}
+
+func runGUI() {
 	setupLogging()
 	// Updates are built in by mygo build, from the updates in mygo.json:
 	// installed apps check GitHub releases, and this window offers them.
@@ -273,6 +283,8 @@ func makeTray(a *app) {
 		{Label: "演示流式效果", Click: func(*mygo.MenuItem, *mygo.Window) { a.startDemo() }},
 		{Label: "切换主题", Click: func(*mygo.MenuItem, *mygo.Window) { a.cycleTheme() }},
 		{Label: "安装 PopClip 扩展", Click: func(*mygo.MenuItem, *mygo.Window) { a.installPopClip() }},
+		{Label: "安装命令行工具与 Skill…", Click: func(*mygo.MenuItem, *mygo.Window) { a.askInstallCommandLine() }},
+		{Label: "检查 Skill 更新…", Click: func(*mygo.MenuItem, *mygo.Window) { a.checkSkillUpdates() }},
 		mygo.Separator(),
 		{Label: "清空结果", Click: func(*mygo.MenuItem, *mygo.Window) {
 			a.mu.Lock()

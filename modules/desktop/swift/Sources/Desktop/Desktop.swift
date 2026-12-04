@@ -47,8 +47,97 @@ final class MacDesktop: System {
         guard let app = NSWorkspace.shared.frontmostApplication else {
             throw DesktopError.noTarget
         }
-        // Electron apps often report "Electron" as their name and keep the
-        // name the user knows in CFBundleDisplayName.
+        return Self.info(for: app)
+    }
+
+    func runningApps() throws -> [App] {
+        NSWorkspace.shared.runningApplications
+            .filter { $0.activationPolicy == .regular && !$0.isTerminated }
+            .map(Self.info)
+            .filter { !$0.name.isEmpty }
+            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+
+    func findApp(bundleID: String) throws -> App {
+        guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first else {
+            throw DesktopError.noTarget
+        }
+        return Self.info(for: app)
+    }
+
+    // MARK: Browser tabs
+
+    func browserPages() throws -> [BrowserPage] {
+        var pages: [BrowserPage] = []
+        var firstError: Error?
+        for browser in Self.scriptableBrowsers {
+            guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: browser.id).first,
+                  !app.isTerminated else { continue }
+            do {
+                pages += try Self.pages(ofBrowser: browser.id, named: app.localizedName ?? browser.name)
+            } catch {
+                if firstError == nil { firstError = error }
+            }
+        }
+        if pages.isEmpty, let firstError { throw firstError }
+        return pages
+    }
+
+    /// scriptableBrowsers are the browsers whose AppleScript dictionary lists
+    /// the tabs of their windows.
+    private static let scriptableBrowsers: [(id: String, name: String)] = [
+        ("com.apple.Safari", "Safari"),
+        ("com.apple.SafariTechnologyPreview", "Safari Technology Preview"),
+        ("com.google.Chrome", "Google Chrome"),
+        ("com.google.Chrome.beta", "Google Chrome Beta"),
+        ("com.google.Chrome.canary", "Google Chrome Canary"),
+        ("org.chromium.Chromium", "Chromium"),
+        ("com.brave.Browser", "Brave Browser"),
+        ("com.microsoft.edgemac", "Microsoft Edge"),
+        ("com.vivaldi.Vivaldi", "Vivaldi"),
+        ("com.operasoftware.Opera", "Opera"),
+    ]
+
+    private static func pages(ofBrowser bundleID: String, named appName: String) throws -> [BrowserPage] {
+        let source = """
+        tell application id "\(bundleID)"
+            set out to ""
+            repeat with w in windows
+                repeat with t in tabs of w
+                    try
+                        set out to out & (URL of t as text) & (ASCII character 9) & (name of t as text) & (ASCII character 10)
+                    end try
+                end repeat
+            end repeat
+            return out
+        end tell
+        """
+        guard let script = NSAppleScript(source: source) else {
+            throw AXFailure(message: "cannot compile the AppleScript for \(appName)")
+        }
+        var errorInfo: NSDictionary?
+        let result = script.executeAndReturnError(&errorInfo)
+        if let info = errorInfo {
+            let message = info["NSAppleScriptErrorBriefMessage"] as? String ?? "AppleScript failed"
+            throw AXFailure(message: message)
+        }
+        let output = result.stringValue ?? ""
+        var pages: [BrowserPage] = []
+        for line in output.split(whereSeparator: \.isNewline) {
+            let columns = line.split(separator: "\t", maxSplits: 1, omittingEmptySubsequences: false)
+            guard let raw = columns.first else { continue }
+            let url = String(raw).trimmingCharacters(in: .whitespaces)
+            if url.isEmpty { continue }
+            let title = columns.count > 1 ? String(columns[1]) : ""
+            pages.append(BrowserPage(app: appName, title: title, url: url))
+        }
+        return pages
+    }
+
+    /// info is the app as the settings page shows it. Electron apps often
+    /// report "Electron" as their name and keep the name the user knows in
+    /// CFBundleDisplayName.
+    private static func info(for app: NSRunningApplication) -> App {
         var name = app.localizedName ?? ""
         if let url = app.bundleURL,
            let bundle = Bundle(url: url),
@@ -59,17 +148,6 @@ final class MacDesktop: System {
         return App(
             pid: Int(app.processIdentifier),
             name: name,
-            bundleID: app.bundleIdentifier ?? ""
-        )
-    }
-
-    func findApp(bundleID: String) throws -> App {
-        guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first else {
-            throw DesktopError.noTarget
-        }
-        return App(
-            pid: Int(app.processIdentifier),
-            name: app.localizedName ?? "",
             bundleID: app.bundleIdentifier ?? ""
         )
     }

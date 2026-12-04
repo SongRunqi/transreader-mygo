@@ -17,6 +17,43 @@ TR_DESKTOP=1 go test -run TestDesktop -v ./      # 驱动 TextEdit 验证写入
 go tool mygo native check ./modules/desktop      # 检查 Swift 模块
 ```
 
+## 命令行与 Agent Skill
+
+同一份可执行文件也是命令行工具，输出 JSON，适合脚本和 Agent 调用：
+
+第一次安装：打开 TransReader，菜单栏「安装命令行工具与 Skill…」，或
+设置 →「命令行与 Skill」→ 安装。安装是手动的，不会在后台自动写你的目录。
+
+装好入口之后：
+
+```bash
+transreader setup                                   # 已装入口后重新安装/修复
+transreader translate "The study shows that attention works."
+transreader word ubiquitous
+transreader history digest --days 30                # 30 天的语法/生词画像
+transreader learn due                               # 今天要复习的题
+transreader skill install                           # ~/.agents/skills 及各 Agent 目录
+transreader skill check                             # 检查独立发版的 skill 更新
+transreader skill update                            # 验签、校验能力、更新（保留回滚点）
+transreader skill rollback                          # 回到上一版
+transreader doctor                                  # 配置、数据库、入口、skill 自检
+```
+
+翻译和查词默认写入同一份历史库；`learn` 把诊断、讲解、练习和作答写回 SQLite，
+`history digest` 区分「读到过」与「做错过」，避免把阅读量误判成语法薄弱。
+
+自带 skill `transreader-coach` 会引导 Agent：读历史 → 诊断 → 用用户原句讲解 →
+出同类题 → 逐题判分 → 写入复习计划。安装位置遵循 Agent Skills 约定：
+`~/.agents/skills/transreader-coach`，并按已存在的 Agent 目录链接到
+`~/.claude/skills`、`~/.codex/skills` 等。写作辅助的纠错记录默认关闭，可在
+设置里开启，作为产出型错误的证据。
+
+Skill 与 App 分开发版：推送 `skill-v1.4.0` 这样的 tag，`Skill release` workflow 会
+生成 zip、带文件哈希的 `skill-manifest.json` 和 Ed25519 签名，并把 manifest 推到
+`skill-latest` 分支。`skill check` 读取它；`skill update` 先验签、再检查
+`requires` 里的 CLI capability，然后原子替换并保留上一版。`skill` 内容因此不必等
+App 签名/公证发版。
+
 界面测试（不需要辅助功能权限）：
 
 ```bash
@@ -30,10 +67,12 @@ MYGO_AUTOMATION=/tmp/tr-e2e.sock /tmp/tr-e2e &
 | 功能 | 说明 |
 | --- | --- |
 | 截取翻译 | 全局快捷键 → 系统框选 → Vision OCR → 翻译 |
-| 划词监控 | 轮询选中文本，单词查词、句子翻译；白名单应用、排除网址、Cmd+C 复制时自动取消 |
+| 划词监控 | 轮询选中文本，单词查词、句子翻译；应用可设为包含或排除（从运行中的应用选择），排除网址可从 Safari / Chrome 等已打开的标签页添加；Cmd+C 复制时自动取消 |
 | 写作辅助 | 中文选中 → 英文；英文选中 → 语法修正，边流式边写回光标处 |
 | 翻译剪贴板 | 菜单栏或快捷键翻译剪贴板内容 |
 | 查词 | 有道词典优先，失败时用 AI；音标、按词性分组的释义、例句、近义词、相关词 |
+| 命令行 / Skill | `transreader` 输出 JSON：翻译、查词、历史摘要、学习记录；自带 `transreader-coach` skill |
+| Skill 独立更新 | `skill-v*` 独立发版，签名 manifest，`check/update/rollback/pin`，不跟 App 版本绑定 |
 | 词库 | 读写 `~/.transreader/vocab.canvas`，搜索、删除 |
 | 阅读记录 | 与 Python 版共用的 SQLite 历史 |
 | 统计 | 翻译次数、句子数、查词次数、平均用时、按天与应用分布 |
@@ -57,10 +96,47 @@ MYGO_AUTOMATION=/tmp/tr-e2e.sock /tmp/tr-e2e &
 
 注意：构建使用 `mygo.json` 里配置的 Developer ID 证书签名并公证，重新构建后权限通常保留；只有更换签名身份或 bundle id 时，macOS 才会要求重新授权。
 
+## Code signing policy
+
+**Free code signing provided by SignPath.io, certificate by SignPath Foundation.**
+
+Windows 构建的签名范围、团队角色与发布流程见 [docs/code-signing-policy.md](docs/code-signing-policy.md)，
+数据处理说明见 [PRIVACY.md](PRIVACY.md)。
+
 ## 与 Python 版的关系
 
 配置、词库、历史数据库都用同一份文件（`~/.transreader/`），所以两者可以读同一份数据。
 写配置时只更新本版认识的键，其余原样保留。
+
+## Skill 独立发版
+
+Skill 不跟 App 版本绑定。修改 `resources/skills/transreader-coach/` 后：
+
+```bash
+# 1. 改 resources/skills/transreader-coach/VERSION，例如 1.4.0
+# 2. 打 tag 并推送
+git tag skill-v1.4.0
+git push origin skill-v1.4.0
+```
+
+`Skill release` workflow 会：
+
+1. 校验 tag 与 `VERSION` 一致；
+2. 生成确定性 zip、`skill-manifest.json`、Ed25519 签名；
+3. 发布 `skill-v1.4.0` release；
+4. 把 manifest 推到 `skill-latest` 分支，供 `transreader skill check` 读取。
+
+客户端更新是手动的：
+
+```bash
+transreader skill check
+transreader skill update
+transreader skill rollback
+```
+
+更新前会校验签名、每个文件的 sha256、`minAppVersion` 和 `requires` 里的 CLI
+capability；不兼容的 skill 不会装上。默认复用 App 更新密钥签名，可在
+`mygo.json` 的 `skillUpdates.publicKey` 换成独立密钥。
 
 ## 发布与自动更新
 
@@ -121,6 +197,13 @@ gh secret set MYGO_UPDATER_PRIVATE_KEY < ~/Library/Application\ Support/mygo/upd
 | `llm.go` / `translate.go` / `prompt.go` | 流式调用与 JSON 解析；提示词由 `translator.py` 生成 |
 | `config.go` | 读写 `~/.transreader/config.json` |
 | `external.go` / `notify.go` / `actions.go` | 深链与本地 HTTP、通知、PopClip 安装 |
+| `cli*.go` / `learn.go` / `grammar_tags.go` | 命令行、学习记录、语法标签与历史摘要 |
+| `skill.go` / `resources/skills/` | 自带 skill 的内容与安装 |
+| `docs/cli-and-skill.md` | 命令行与 skill 的设计方案 |
 | `modules/desktop/` | Swift 原生模块：辅助功能、模拟按键、OCR、截屏 |
 | `.github/workflows/release.yml` | tag 触发的签名、公证、打包与自动更新发布 |
 | `CHANGELOG.md` | 版本更新说明，发布时写入更新清单 |
+
+## License
+
+MIT，见 [LICENSE](LICENSE)。

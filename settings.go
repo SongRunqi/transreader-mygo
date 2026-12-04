@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -21,7 +22,14 @@ type settingsState struct {
 	DisplayMode    int // 0 read, 1 analyze
 	Monitor        bool
 	MonitorSeconds float64
+	AppMode        int // 0 include, 1 exclude
 	Apps           string
+	ExcludedApps   string
+	AppChoices     []string
+	AppChoice      string
+	Pages          []pageChoice
+	PageChoice     string
+	PageStatus     string
 	URLs           string
 	ProxyEnabled   bool
 	ProxyType      int // 0 http, 1 socks5
@@ -31,6 +39,7 @@ type settingsState struct {
 	ProxyPass      string
 	Shortcuts      []shortcutSetting
 	AutoUpdate     bool
+	WritingReview  bool
 	Dirty          bool
 }
 
@@ -39,6 +48,13 @@ type shortcutSetting struct {
 	Action string
 	Label  string
 	Accel  string
+}
+
+// pageChoice is a page open in a browser, offered to add to the excluded
+// URLs.
+type pageChoice struct {
+	Label string
+	URL   string
 }
 
 // showSettings brings the settings tab up in the main window.
@@ -63,6 +79,15 @@ func (a *app) formFromConfig() settingsState {
 	if interval <= 0 {
 		interval = 0.5
 	}
+	appMode := 0
+	if a.cfg.appsExcluded() {
+		appMode = 1
+	}
+	appChoices := a.runningAppChoices()
+	appChoice := ""
+	if len(appChoices) > 0 {
+		appChoice = appChoices[0]
+	}
 	shortcuts := make([]shortcutSetting, 0, len(shortcutSettings))
 	for _, sc := range shortcutSettings {
 		shortcuts = append(shortcuts, shortcutSetting{
@@ -79,7 +104,11 @@ func (a *app) formFromConfig() settingsState {
 		DisplayMode:    display,
 		Monitor:        a.cfg.MonitorEnabled,
 		MonitorSeconds: interval,
+		AppMode:        appMode,
 		Apps:           strings.Join(a.cfg.IncludedApps, "\n"),
+		ExcludedApps:   strings.Join(a.cfg.ExcludedApps, "\n"),
+		AppChoices:     appChoices,
+		AppChoice:      appChoice,
 		URLs:           strings.Join(a.cfg.ExcludedURLs, "\n"),
 		ProxyEnabled:   a.cfg.ProxyEnabled,
 		ProxyType:      map[string]int{"http": 0, "socks5": 1}[a.cfg.ProxyType],
@@ -89,6 +118,7 @@ func (a *app) formFromConfig() settingsState {
 		ProxyPass:      a.cfg.ProxyPassword,
 		Shortcuts:      shortcuts,
 		AutoUpdate:     updaterReady && updater.AutomaticChecks(),
+		WritingReview:  a.cfg.WritingReviewEnabled,
 	}
 }
 
@@ -157,10 +187,94 @@ func (a *app) settingsView(c *ui.Context, pal palette) {
 					row(c, pal, "轮询间隔（秒）", func() {
 						ui.NumberInput(c, &form.MonitorSeconds, 0.1, 5, 0.1).Width(120)
 					})
-					label(c, pal, "监控的应用（每行一个，留空表示全部）")
-					ui.TextArea(c, &form.Apps).Height(110).FontSize(12)
-					label(c, pal, "排除的网址（每行一个）")
+					row(c, pal, "应用列表", func() {
+						ui.Segmented(c, &form.AppMode, "包含", "排除").Width(180)
+					})
+					row(c, pal, "运行中的应用", func() {
+						if len(form.AppChoices) == 0 {
+							ui.Text(c, "没有读到运行中的应用").FontSize(11).TextColor(pal.muted)
+							return
+						}
+						ui.Select(c, &form.AppChoice, form.AppChoices).Width(220)
+						if ui.Button(c, "添加应用").Clicked() && form.AppChoice != "" {
+							if form.AppMode == 1 {
+								form.ExcludedApps = appendUniqueLine(form.ExcludedApps, form.AppChoice)
+							} else {
+								form.Apps = appendUniqueLine(form.Apps, form.AppChoice)
+							}
+						}
+					})
+					if form.AppMode == 1 {
+						label(c, pal, "不监控的应用（每行一个，可写名称或 Bundle ID；留空表示不排除）")
+						ui.TextArea(c, &form.ExcludedApps).Height(110).FontSize(12)
+					} else {
+						label(c, pal, "监控的应用（每行一个，可写名称或 Bundle ID；留空表示全部）")
+						ui.TextArea(c, &form.Apps).Height(110).FontSize(12)
+					}
+					label(c, pal, "排除的网址（每行一个，匹配网址中的片段；留空表示不排除）")
+					row(c, pal, "打开的网页", func() {
+						if ui.Button(c, "读取网页").Clicked() {
+							a.loadBrowserPages(form)
+						}
+						if len(form.Pages) == 0 {
+							return
+						}
+						labels := make([]string, len(form.Pages))
+						for i, page := range form.Pages {
+							labels[i] = page.Label
+						}
+						ui.Select(c, &form.PageChoice, labels).Width(360)
+						if ui.Button(c, "添加网页").Clicked() {
+							for _, page := range form.Pages {
+								if page.Label == form.PageChoice {
+									form.URLs = appendUniqueLine(form.URLs, page.URL)
+									break
+								}
+							}
+						}
+					})
+					if form.PageStatus != "" {
+						ui.Text(c, form.PageStatus).FontSize(11).TextColor(pal.muted)
+					}
 					ui.TextArea(c, &form.URLs).Height(90).FontSize(12)
+				})
+
+				// ─── 命令行与 Skill ───
+				section(c, pal, "命令行与 Skill", func() {
+					row(c, pal, "记录写作纠错", func() {
+						ui.Switch(c, &form.WritingReview)
+					})
+					ui.Text(c, "开启后，写作辅助把改对的地方存进历史，Agent 分析语法薄弱点时多一类证据。").
+						FontSize(11).TextColor(pal.muted)
+					a.mu.Lock()
+					busy, msg := a.installBusy, a.installMsg
+					a.mu.Unlock()
+					row(c, pal, "安装", func() {
+						if busy {
+							ui.Spinner(c).Size(14, 14)
+							ui.Text(c, "正在安装…").FontSize(11).TextColor(pal.muted)
+							return
+						}
+						if ui.Button(c, "安装命令行工具与 Skill…").Clicked() {
+							a.askInstallCommandLine()
+						}
+					})
+					if msg != "" {
+						ui.Text(c, msg).FontSize(11).TextColor(pal.muted).Selectable()
+					}
+					row(c, pal, "Skill 更新", func() {
+						if busy {
+							return
+						}
+						if ui.Button(c, "检查更新").Clicked() {
+							a.checkSkillUpdates()
+						}
+						if ui.Button(c, "更新 Skill").Clicked() {
+							a.updateSkillNow()
+						}
+					})
+					ui.Text(c, "在终端运行 transreader --help 查看翻译、查词、历史与练习命令。").
+						FontSize(11).TextColor(pal.muted)
 				})
 
 				// ─── 权限 ───
@@ -291,7 +405,13 @@ func (a *app) applySettings(form settingsState) {
 	}
 	a.cfg.MonitorEnabled = form.Monitor
 	a.cfg.MonitorInterval = int(form.MonitorSeconds * 1000)
+	if form.AppMode == 1 {
+		a.cfg.AppFilterMode = "exclude"
+	} else {
+		a.cfg.AppFilterMode = "include"
+	}
 	a.cfg.IncludedApps = splitLines(form.Apps)
+	a.cfg.ExcludedApps = splitLines(form.ExcludedApps)
 	a.cfg.ExcludedURLs = splitLines(form.URLs)
 	a.cfg.ProxyEnabled = form.ProxyEnabled
 	if form.ProxyType == 1 {
@@ -303,6 +423,7 @@ func (a *app) applySettings(form settingsState) {
 	a.cfg.ProxyPort = int(form.ProxyPort)
 	a.cfg.ProxyUsername = form.ProxyUser
 	a.cfg.ProxyPassword = form.ProxyPass
+	a.cfg.WritingReviewEnabled = form.WritingReview
 	for _, sc := range form.Shortcuts {
 		accel := strings.TrimSpace(sc.Accel)
 		if accel == "" || strings.EqualFold(accel, defaultShortcuts[sc.Action]) {
@@ -335,6 +456,12 @@ func (a *app) applySettings(form settingsState) {
 func appVersion() string {
 	if v := mygo.App.Version(); v != "" {
 		return v
+	}
+	var meta struct {
+		Version string `json:"version"`
+	}
+	if json.Unmarshal(mygoJSON, &meta) == nil && meta.Version != "" {
+		return meta.Version
 	}
 	return "dev"
 }
@@ -600,6 +727,77 @@ func shortcutDisplay(accel string) string {
 	}
 	out.WriteString(key)
 	return out.String()
+}
+
+// runningAppChoices lists the apps the settings page offers to add, without
+// this one.
+func (a *app) runningAppChoices() []string {
+	if a.desktop == nil {
+		return nil
+	}
+	apps, err := a.desktop.RunningApps()
+	if err != nil {
+		return nil
+	}
+	names := make([]string, 0, len(apps))
+	for _, app := range apps {
+		if app.Name == "" || app.BundleID == "com.transreader.app" {
+			continue
+		}
+		if app.Name == "TransReader" {
+			continue
+		}
+		names = append(names, app.Name)
+	}
+	return names
+}
+
+// loadBrowserPages reads the pages open in the browsers that are running, to
+// offer them for the URL exclusion list.
+func (a *app) loadBrowserPages(form *settingsState) {
+	form.Pages = nil
+	form.PageChoice = ""
+	if a.desktop == nil {
+		form.PageStatus = "当前构建没有桌面模块，无法读取网页"
+		return
+	}
+	pages, err := a.desktop.BrowserPages()
+	if err != nil {
+		form.PageStatus = "读取失败：" + err.Error()
+		return
+	}
+	for _, page := range pages {
+		label := page.App
+		if page.Title != "" {
+			label += " · " + page.Title
+		}
+		form.Pages = append(form.Pages, pageChoice{Label: label + " — " + page.URL, URL: page.URL})
+	}
+	if len(form.Pages) == 0 {
+		form.PageStatus = "没有读到网页；首次读取时请允许 TransReader 控制 Safari、Chrome 等浏览器"
+		return
+	}
+	form.PageChoice = form.Pages[0].Label
+	form.PageStatus = fmt.Sprintf("读到 %d 个网页", len(form.Pages))
+}
+
+// appendUniqueLine adds a line to a textarea's text unless it is already
+// there.
+func appendUniqueLine(text, line string) string {
+	line = strings.TrimSpace(line)
+	if line == "" {
+		return text
+	}
+	for _, have := range splitLines(text) {
+		if have == line {
+			return text
+		}
+	}
+	text = strings.TrimRight(text, "\n")
+	if text == "" {
+		return line
+	}
+	return text + "\n" + line
 }
 
 func splitLines(s string) []string {

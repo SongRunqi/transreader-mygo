@@ -31,6 +31,9 @@ func (a *app) view(c *ui.Context) {
 			a.content(c, pal)
 		})
 	})
+	// The install confirmation is an overlay, so it shows from any tab, and
+	// from the menu's entry too.
+	a.installDialog(c)
 }
 
 // header draws the title bar zone: the traffic lights sit in it, and the
@@ -307,11 +310,26 @@ func (a *app) translationBlock(c *ui.Context, pal palette, it *item, index int) 
 		BorderWidth(0, 0, 1, 0).BorderColor(pal.border).
 		Children(func() {
 			// The header of a block, as the page had it: the time it started,
-			// and a spinner that goes once its card appears.
+			// a spinner that goes once its card appears, and — at the far end of
+			// the same line, clear of the card — the way to ask again.
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, it.Started.Format("15:04:05")).FontSize(12).TextColor(pal.muted)
 				if it.Status == "loading" && !a.firstTextArrived(it) {
 					spinnerRing(c, pal)
+				}
+				if it.Kind == kindTranslation && it.Status == "done" && it.Text != "" {
+					ui.Spacer(c)
+					btn := ui.Row(c).Padding(3, 6).Radius(5).AlignItems(ui.Center).
+						Cursor(ui.CursorPointer).Opacity(0.4).Tooltip("重新翻译").Label("重新翻译")
+					if btn.Hovered() {
+						btn.Opacity(1).Background(pal.text.Alpha(0.05))
+					}
+					btn.Children(func() {
+						ui.Icon(c, iconArrowRepeat).FontSize(11).TextColor(pal.muted)
+					})
+					if btn.Clicked() {
+						a.enqueue(it.Text, "retranslate")
+					}
 				}
 			})
 

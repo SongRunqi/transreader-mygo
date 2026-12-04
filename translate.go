@@ -356,3 +356,22 @@ func unescapeJSONString(s string) string {
 func unmarshalSentence(raw string, s *Sentence) error {
 	return json.Unmarshal([]byte(raw), s)
 }
+
+// translateText translates text without a window, collecting the sentences the
+// stream parser finishes. It is what the CLI uses: the GUI shows the same
+// updates as they arrive.
+func translateText(ctx context.Context, cfg *Config, client *chatClient, text string) ([]Sentence, error) {
+	var sentences []Sentence
+	err := cfg.translateStream(ctx, client, text, func(u StreamUpdate) {
+		if u.Final != nil {
+			sentences = append(sentences, *u.Final)
+		}
+	})
+	if err != nil {
+		return sentences, err
+	}
+	if len(sentences) == 0 {
+		return nil, cliErrorf("bad_model_output", "模型没有返回可解析的句子")
+	}
+	return sentences, nil
+}
