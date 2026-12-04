@@ -1,0 +1,58 @@
+{
+  "schema": "transreader.skill/1",
+  "name": "transreader-coach",
+  "version": "1.0.1",
+  "minAppVersion": "0.2.0",
+  "requires": [
+    "doctor/v1",
+    "translate/v1",
+    "word/v1",
+    "history.sentences/v1",
+    "history.words/v1",
+    "history.writing/v1",
+    "history.digest/v1",
+    "learn.save/v1",
+    "learn.due/v1",
+    "learn.answer/v1",
+    "learn.weak/v1",
+    "skill.install/v1"
+  ],
+  "publishedAt": "2026-12-04T09:18:19Z",
+  "archive": {
+    "url": "https://github.com/SongRunqi/transreader-mygo/releases/download/skill-v1.0.1/transreader-coach-1.0.1.zip",
+    "sha256": "3b0c5e5ea88553c5aa1b1a3d14254e12552385157d4ee23805d393754887f01e",
+    "size": 12229
+  },
+  "files": [
+    {
+      "path": "SKILL.md",
+      "sha256": "5906d3b7c6e879ada591cfd9835e78d7f96f647d3cfc5664cb17cca185c32784",
+      "size": 8250
+    },
+    {
+      "path": "VERSION",
+      "sha256": "44e161e4495cac2cf7858043e9e6418e9579f0ddcfae826f9a372622968ce066",
+      "size": 6
+    },
+    {
+      "path": "agents/openai.yaml",
+      "sha256": "cb46fdaa998ff227bd45f9b224d41dd573e639d9729853656038b07eaf286d3c",
+      "size": 150
+    },
+    {
+      "path": "references/cli.md",
+      "sha256": "386883357509573b4a79110f5e9546437b043ebdda572cd38cfa15218dd31ded",
+      "size": 6815
+    },
+    {
+      "path": "references/coaching.md",
+      "sha256": "f41f7b28bdffea887c68716d7d45c1ac052df233d482179f77af26cfebb7e4b3",
+      "size": 2983
+    },
+    {
+      "path": "references/grammar-taxonomy.md",
+      "sha256": "fa84c0d14604d3b1d07869f755bc527102f87f4c71b4060b150fcc6c9534d594",
+      "size": 3280
+    }
+  ]
+}
