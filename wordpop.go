@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"fmt"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -60,6 +59,23 @@ func (a *app) closeWordPopup() {
 	a.refresh()
 }
 
+// popupMaxHeight is the tallest the popup may be and still open on one side
+// of the word it hangs from: half the room above or below it, less the gap.
+func (a *app) popupMaxHeight(c *ui.Context) float32 {
+	h := a.root.Bounds(c).H
+	if h <= 0 {
+		h = 700
+	}
+	max := (h - 100) / 2
+	if max > 420 {
+		max = 420
+	}
+	if max < 150 {
+		max = 150
+	}
+	return max
+}
+
 // wordPopup draws the popup under the word it explains, when that word is the
 // one being looked up. The word's own line holds everything one does with it —
 // hear it, keep it — in two small marks, so the meanings below get the room.
@@ -104,11 +120,7 @@ func (a *app) wordPopup(c *ui.Context, pal palette, anchor ui.Element, word stri
 					return
 				}
 
-				hidden := a.wordEntry(c, pal, &result, contextText, true)
-				if hidden > 0 {
-					ui.Text(c, fmt.Sprintf("还有 %d 个义项", hidden)).
-						FontSize(10.5).TextColor(pal.muted.Alpha(0.7)).Margin(8, 0, 0, 0)
-				}
+				a.wordEntry(c, pal, &result, contextText, true)
 			})
 	})
 	if !open {

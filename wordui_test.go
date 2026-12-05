@@ -82,8 +82,8 @@ func TestWordEntryReadsAsADictionary(t *testing.T) {
 	}
 }
 
-// TestWordPopupShowsWhatFits checks the popup's four lines and the count it
-// leaves for the card.
+// TestWordPopupShowsWhatFits checks the popup's lines and the count it leaves
+// for the card.
 func TestWordPopupShowsWhatFits(t *testing.T) {
 	a := newTestApp()
 	w := &wordResult{Word: "blast", Source: "youdao"}
@@ -97,7 +97,40 @@ func TestWordPopupShowsWhatFits(t *testing.T) {
 		cards: []*cardPart{{done: true, s: Sentence{EN: "The blast burst.", ZH: "爆炸声。"}}},
 	}}
 	tt := ui.NewTester(a.view, 900, 700)
-	if !tt.HasText("还有 1 个义项") {
+	if !tt.HasText("还有 2 个义项") {
 		t.Errorf("no count of the rest: %q", tt.Texts())
+	}
+}
+
+// TestWordPopupFitsTheWindow checks the popup never grows past the window it
+// hangs in: its meanings scroll under the head instead.
+func TestWordPopupFitsTheWindow(t *testing.T) {
+	a := newTestApp()
+	w := &wordResult{Word: "blast", Source: "youdao"}
+	for _, pos := range []string{"N-COUNT", "V-T", "N-SING", "PHRASE", "ADJ"} {
+		w.Meanings = append(w.Meanings, wordMeaning{Pos: pos, ZH: pos, Senses: []wordSense{{
+			Definition: "a meaning long enough to take a line of its own in the popup",
+			Examples:   []wordExample{{EN: "An example sentence with the word blast in it.", ZH: "一个包含 blast 的例句。"}},
+		}}})
+	}
+	a.wordPop = &wordPopState{Open: true, Word: "eardrum", Result: w}
+	a.items = []*item{{
+		ID: 1, Kind: kindTranslation, Text: "The blast burst the eardrum.", Source: "paste", Status: "done", Started: time.Now(),
+		cards: []*cardPart{{done: true, s: Sentence{EN: "The blast burst the eardrum.", ZH: "爆炸声震破了耳鼓。"}}},
+	}}
+	tt := ui.NewTester(a.view, 900, 400)
+	tt.SetSize(900, 400)
+	var popup *ui.AccessInfo
+	for _, n := range tt.AccessAll() {
+		if n.Role == ui.RolePopup {
+			n := n
+			popup = &n
+		}
+	}
+	if popup == nil {
+		t.Fatalf("no popup drawn: %q", tt.Texts())
+	}
+	if popup.Bounds.Y < 0 || popup.Bounds.Y+popup.Bounds.H > 400 {
+		t.Fatalf("popup %+v does not fit the 400pt window", popup.Bounds)
 	}
 }

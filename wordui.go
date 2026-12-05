@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -115,16 +116,31 @@ func shortPos(pos string) string {
 
 // wordEntry draws a word as a dictionary page does: the part of speech in the
 // margin, the Chinese meaning as the line, the English definition after it,
-// and examples hung under a dot. compact fits it in the popup, and hidden is
-// how many senses did not fit.
+// and examples hung under a dot. compact fits it in the popup, scrolling the
+// meanings under a fixed head, and hidden is how many senses did not fit.
 func (a *app) wordEntry(c *ui.Context, pal palette, w *wordResult, contextText string, compact bool) (hidden int) {
 	s := wordCardSizes
-	maxLines := 0
 	if compact {
 		s = wordPopSizes
-		maxLines = 4
 	}
+	a.wordEntryHeader(c, pal, w, contextText, s)
+	if compact {
+		// The popup must fit beside the word it hangs from, so its meanings
+		// scroll under the head rather than growing past the window.
+		ui.Scroll(c).MaxHeight(a.popupMaxHeight(c) - 58).Children(func() {
+			hidden = a.wordEntryBody(c, pal, w, s, compact)
+			if hidden > 0 {
+				ui.Text(c, fmt.Sprintf("还有 %d 个义项", hidden)).
+					FontSize(10.5).TextColor(pal.muted.Alpha(0.7)).Margin(8, 0, 0, 0)
+			}
+		})
+		return hidden
+	}
+	return a.wordEntryBody(c, pal, w, s, compact)
+}
 
+// wordEntryHeader is the word, its phonetics and the two marks that act on it.
+func (a *app) wordEntryHeader(c *ui.Context, pal palette, w *wordResult, contextText string, s glossSizes) {
 	saved := a.isSaved(w.Word)
 	ui.Row(c).AlignItems(ui.Center).Gap(9).Children(func() {
 		ui.Text(c, w.Word).Font(fontSerif).FontSize(s.word).FontWeight(600).TextColor(pal.text)
@@ -137,6 +153,15 @@ func (a *app) wordEntry(c *ui.Context, pal palette, w *wordResult, contextText s
 		}
 		starButton(c, pal, saved, func() { a.toggleVocab(w, contextText) })
 	})
+}
+
+// wordEntryBody draws the meanings, their examples, and — on the card — the
+// synonyms and source beneath them.
+func (a *app) wordEntryBody(c *ui.Context, pal palette, w *wordResult, s glossSizes, compact bool) (hidden int) {
+	maxLines := 0
+	if compact {
+		maxLines = 3
+	}
 
 	total := 0
 	for _, m := range w.Meanings {
@@ -147,6 +172,7 @@ func (a *app) wordEntry(c *ui.Context, pal palette, w *wordResult, contextText s
 		total += len(m.Senses)
 	}
 
+	exampleShown := false
 	line := func(pos, zh, def string, examples []wordExample) {
 		ui.Row(c).AlignItems(ui.Baseline).Gap(8).Margin(9, 0, 0, 0).Children(func() {
 			if pos != "" {
@@ -178,7 +204,7 @@ func (a *app) wordEntry(c *ui.Context, pal palette, w *wordResult, contextText s
 					ui.RichText(c, spans...).LineHeight(1.55).Selectable()
 				}
 				for i, ex := range examples {
-					if ex.EN == "" || (compact && i > 0) {
+					if ex.EN == "" || (compact && (i > 0 || exampleShown)) {
 						continue
 					}
 					ui.Row(c).AlignItems(ui.Baseline).Gap(4).Margin(5, 0, 0, 0).Children(func() {
@@ -189,6 +215,7 @@ func (a *app) wordEntry(c *ui.Context, pal palette, w *wordResult, contextText s
 						}
 						ui.RichText(c, exSpans...).Grow(1).LineHeight(1.55).Selectable()
 					})
+					exampleShown = true
 				}
 			})
 		})

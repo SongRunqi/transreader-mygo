@@ -97,6 +97,10 @@ type app struct {
 	// longText is the confirmation a selection over the threshold is waiting
 	// on. A newer selection replaces it, so the prompt never blocks the monitor.
 	longText *longTextPrompt
+
+	// root is the window's whole view, whose committed box tells how much room
+	// there is for a panel that must fit in it.
+	root ui.Handle
 }
 
 // longTextPrompt is one selection waiting for a yes on the long-text

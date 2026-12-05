@@ -25,7 +25,7 @@ func (a *app) view(c *ui.Context) {
 	pal := paletteFor(a.dark(c))
 	bar := c.TitleBar()
 
-	ui.Column(c).Fill().Background(pal.bg).Font(fontSans).Children(func() {
+	ui.Column(c).Fill().Background(pal.bg).Font(fontSans).Bind(&a.root).Children(func() {
 		a.header(c, pal, bar)
 		ui.Column(c).Grow(1).Children(func() {
 			a.content(c, pal)
