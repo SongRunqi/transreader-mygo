@@ -93,6 +93,18 @@ type app struct {
 	// still needs the keyboard focus.
 	recording     string
 	focusRecorder bool
+
+	// longText is the confirmation a selection over the threshold is waiting
+	// on. A newer selection replaces it, so the prompt never blocks the monitor.
+	longText *longTextPrompt
+}
+
+// longTextPrompt is one selection waiting for a yes on the long-text
+// confirmation, with where it came from for its history row.
+type longTextPrompt struct {
+	text      string
+	sourceApp string
+	sourceURL string
 }
 
 func newApp(cfg *Config) *app {
@@ -162,6 +174,9 @@ func (a *app) enqueue(text, source string) *item {
 // prepend puts an item at the top of the results.
 func (a *app) prepend(it *item) {
 	a.mu.Lock()
+	// A new result is the next translation: whatever selection was still
+	// asking whether to translate is dropped.
+	a.longText = nil
 	a.items = append([]*item{it}, a.items...)
 	a.status = ""
 	a.scrollTop = true
@@ -336,19 +351,15 @@ func (a *app) watchForCopy(it *item, text string) {
 
 func normalizeSpace(s string) string { return strings.Join(strings.Fields(s), " ") }
 
-// confirmLongText asks whether to translate text over the threshold.
-func (a *app) confirmLongText(text string) bool {
-	result, err := mygo.Dialog.Message(mygo.MessageOptions{
-		Parent:  a.win,
-		Type:    mygo.MessageQuestion,
-		Title:   "文本较长",
-		Message: "选中文本共 " + itoa(len(text)) + " 字符，超过阈值 " + itoa(a.cfg.LongTextThreshold) + "，是否翻译？",
-		Buttons: []string{"翻译", "取消"},
-	})
-	if err != nil {
-		return false
-	}
-	return result.Button == 0
+// askLongText asks whether to translate a selection over the threshold. It
+// returns at once so the monitor keeps watching: a newer selection replaces
+// this prompt instead of waiting behind it.
+func (a *app) askLongText(text, appName, url string) {
+	a.mu.Lock()
+	a.longText = &longTextPrompt{text: text, sourceApp: appName, sourceURL: url}
+	a.mu.Unlock()
+	a.focusWindow()
+	a.refresh()
 }
 
 // refresh redraws the window.

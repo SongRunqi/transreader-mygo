@@ -249,7 +249,8 @@ func (m *monitor) poll() {
 	if float64(letters)/float64(len(text)) <= 0.5 {
 		return
 	}
-	if url := m.currentURL(app); url != "" {
+	url := m.currentURL(app)
+	if url != "" {
 		for _, pattern := range cfg.ExcludedURLs {
 			if pattern != "" && strings.Contains(url, pattern) {
 				return
@@ -271,13 +272,13 @@ func (m *monitor) poll() {
 		return
 	}
 	if cfg.LongTextThreshold > 0 && len(text) > cfg.LongTextThreshold {
-		if !m.app.confirmLongText(text) {
-			return
-		}
+		log.Printf("monitor: %d chars from %s, asking", len(text), app.Name)
+		m.app.askLongText(text, app.Name, url)
+		return
 	}
 	log.Printf("monitor: %d chars from %s", len(text), app.Name)
 	it := m.app.enqueue(text, "selection")
-	m.app.noteSource(it, app.Name, m.lastURL)
+	m.app.noteSource(it, app.Name, url)
 	m.app.watchForCopy(it, text)
 }
 

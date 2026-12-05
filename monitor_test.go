@@ -231,3 +231,38 @@ func TestPollSkipsLatestText(t *testing.T) {
 		t.Errorf("decision = %q, want a duplicate decision", decision)
 	}
 }
+
+// TestAskLongTextReplacesPendingPrompt keeps the long-text confirmation from
+// blocking: a newer selection takes the prompt over.
+func TestAskLongTextReplacesPendingPrompt(t *testing.T) {
+	a := newApp(loadConfig())
+
+	a.askLongText("first selection", "Safari", "https://example.com/a")
+	a.askLongText("second selection", "Notes", "https://example.com/b")
+
+	a.mu.Lock()
+	p := a.longText
+	a.mu.Unlock()
+	if p == nil {
+		t.Fatal("the second selection left no prompt")
+	}
+	if p.text != "second selection" || p.sourceApp != "Notes" {
+		t.Errorf("prompt = %+v, want the newer selection", *p)
+	}
+}
+
+// TestNewResultDropsPendingLongText moves on to the next translation: a result
+// arriving drops whatever selection was still asking whether to translate.
+func TestNewResultDropsPendingLongText(t *testing.T) {
+	a := newApp(loadConfig())
+	a.askLongText("a long selection", "Safari", "")
+
+	a.prepend(&item{Text: "next"})
+
+	a.mu.Lock()
+	p := a.longText
+	a.mu.Unlock()
+	if p != nil {
+		t.Errorf("prompt = %+v, want it dropped by the next translation", *p)
+	}
+}
