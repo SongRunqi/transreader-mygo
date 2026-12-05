@@ -95,7 +95,7 @@ func (c *Config) translateStreamWith(ctx context.Context, client *chatClient, te
 		analysisFirst: c.DisplayMode == "analyze" && systemPrompt == c.systemPrompt(),
 		sources:       splitSourceSentences(text),
 	}
-	return client.stream(ctx, c, systemPrompt, text, func(piece string) {
+	return client.stream(ctx, c, systemPrompt, text, 0.3, func(piece string) {
 		p.feed(piece, onUpdate)
 	})
 }

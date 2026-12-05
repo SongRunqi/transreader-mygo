@@ -92,8 +92,9 @@ type chatStreamChunk struct {
 }
 
 // stream sends the conversation and calls onDelta for every text delta, until
-// the model finishes or ctx is cancelled.
-func (c *chatClient) stream(ctx context.Context, cfg *Config, system, user string, onDelta func(string)) error {
+// the model finishes or ctx is cancelled. A lookup wants temp 0 — the same
+// word should read the same way every time — while prose wants a little slack.
+func (c *chatClient) stream(ctx context.Context, cfg *Config, system, user string, temp float64, onDelta func(string)) error {
 	req0 := chatRequest{
 		Model: cfg.model(),
 		Messages: []chatMessage{

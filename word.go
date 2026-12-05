@@ -57,7 +57,7 @@ func youdaoLookup(ctx context.Context, cfg *Config, word string) (wordResult, bo
 	if err != nil {
 		return wordResult{}, false
 	}
-	endpoint := "https://dict.youdao.com/jsonapi_s?doctype=json&jsonversion=4&le=en&q=" + url.QueryEscape(word)
+	endpoint := "https://dict.youdao.com/jsonapi?q=" + url.QueryEscape(word)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return wordResult{}, false
@@ -87,6 +87,12 @@ func youdaoLookup(ctx context.Context, cfg *Config, word string) (wordResult, bo
 // parseYoudao turns Youdao's JSON into what the popup shows: phonetics, the
 // meanings grouped by part of speech, examples, synonyms and related words.
 func parseYoudao(word string, data map[string]any) (wordResult, bool) {
+	// The endpoint sometimes answers with another word's entry, and showing
+	// "X is the 24th letter" under a word the reader asked about is worse than
+	// showing nothing: only an entry that echoes the query is used.
+	if echoed := strings.TrimSpace(asString(data["input"])); echoed != "" && !strings.EqualFold(echoed, word) {
+		return wordResult{}, false
+	}
 	result := wordResult{Word: word, Source: "youdao"}
 
 	// Phonetics.
@@ -107,18 +113,27 @@ func parseYoudao(word string, data map[string]any) (wordResult, bool) {
 	}
 	result.Audio = audioURLFor(word)
 
-	// Chinese translations by part of speech.
+	// Chinese translations by part of speech. Each line of the ec section is
+	// "n. 爆炸，爆破；冲击波" — the part of speech, then every sense under it.
 	ec := asMap(data["ec"])
-	ecWord := asMap(ec["word"])
-	ecTrs := asSlice(ecWord["trs"])
+	ecWord := map[string]any(nil)
+	if words := asSlice(ec["word"]); len(words) > 0 {
+		ecWord = asMap(words[0])
+	}
 	zhByPos := map[string]string{}
-	for _, raw := range ecTrs {
-		tr := asMap(raw)
-		pos := strings.TrimRight(asString(tr["pos"]), ".")
-		zh := asString(tr["tran"])
-		if pos != "" && zh != "" {
-			if _, seen := zhByPos[pos]; !seen {
-				zhByPos[pos] = zh
+	var ecPairs []struct{ pos, zh string }
+	for _, raw := range asSlice(ecWord["trs"]) {
+		for _, trRaw := range asSlice(asMap(raw)["tr"]) {
+			line := asMap(asMap(trRaw)["l"])
+			for _, iRaw := range asSlice(line["i"]) {
+				pos, zh := splitPos(asString(iRaw))
+				if pos == "" || zh == "" {
+					continue
+				}
+				if _, seen := zhByPos[pos]; !seen {
+					zhByPos[pos] = zh
+					ecPairs = append(ecPairs, struct{ pos, zh string }{pos, zh})
+				}
 			}
 		}
 	}
@@ -174,11 +189,8 @@ func parseYoudao(word string, data map[string]any) (wordResult, bool) {
 			})
 		}
 	} else {
-		for _, raw := range ecTrs {
-			tr := asMap(raw)
-			result.Meanings = append(result.Meanings, wordMeaning{
-				Pos: asString(tr["pos"]), ZH: asString(tr["tran"]),
-			})
+		for _, pair := range ecPairs {
+			result.Meanings = append(result.Meanings, wordMeaning{Pos: pair.pos, ZH: pair.zh})
 		}
 	}
 
@@ -223,6 +235,18 @@ func parseYoudao(word string, data map[string]any) (wordResult, bool) {
 	return result, true
 }
 
+// splitPos splits "n. 爆炸，爆破" into the part of speech and the meanings.
+// A line that does not start with one is not a translation.
+func splitPos(s string) (string, string) {
+	s = strings.TrimSpace(s)
+	for _, p := range []string{"n.", "v.", "vt.", "vi.", "adj.", "adv.", "prep.", "conj.", "pron.", "num.", "art.", "int.", "abbr.", "aux.", "phr."} {
+		if strings.HasPrefix(s, p) {
+			return strings.TrimSuffix(p, "."), strings.TrimSpace(strings.TrimPrefix(s, p))
+		}
+	}
+	return "", ""
+}
+
 // zhForPos finds the Chinese translation for a Collins part of speech, whose
 // spelling differs from the dictionary's own.
 func zhForPos(pos string, zhByPos map[string]string) string {
@@ -251,10 +275,23 @@ func aiLookup(ctx context.Context, cfg *Config, client *chatClient, word string)
 		result.Error = "未配置 API Key，无法查词"
 		return result
 	}
-	const prompt = "你是一个英语词典助手。用户给你一个英文单词，你返回它的词性、英文释义和中文释义。" +
-		`严格只输出 JSON，格式: [{"pos":"词性","meaning":"英文释义","zh":"中文释义"}]`
+	const prompt = `你是英汉词典。用户给你一个英文单词，返回它的词性、英文释义和中文释义。
+
+## 输出
+严格只输出 JSON 数组，不要 markdown 代码块，不要任何解释：
+[{"pos":"n.","zh":"爆炸；冲击波","senses":[
+  {"definition":"a big explosion, especially one caused by a bomb",
+   "examples":[{"en":"250 people were killed in the blast.","zh":"250 人在这次爆炸中丧生。"}]}]}]
+
+## 规则
+1. pos 只用 n. / v. / adj. / adv. / prep. / conj. / pron. / phr. / abbr. 之一。
+2. 按常用度最多 4 个义项，一个义项一条；zh 用中文，不超过 20 字，不写词性。
+3. definition 是英文释义，一句话，不超过 20 词，用学习者能懂的词，不夹中文。
+4. 每个义项最多 1 个例句，必须含该词；没有合适的就省略 examples 字段。
+5. 输入是变形（-s / -ed / -ing / 比较级）时，按原形给义项。
+6. 输入不是英文单词时，输出 []。`
 	var out strings.Builder
-	err := client.stream(ctx, cfg, prompt, word, func(delta string) { out.WriteString(delta) })
+	err := client.stream(ctx, cfg, prompt, word, 0, func(delta string) { out.WriteString(delta) })
 	if err != nil {
 		result.Error = "查词失败：" + err.Error()
 		return result
@@ -266,20 +303,18 @@ func aiLookup(ctx context.Context, cfg *Config, client *chatClient, word string)
 			content = strings.TrimSpace(strings.Join(lines[1:len(lines)-1], "\n"))
 		}
 	}
-	var items []struct {
-		Pos     string `json:"pos"`
-		Meaning string `json:"meaning"`
-		ZH      string `json:"zh"`
-	}
-	if err := json.Unmarshal([]byte(content), &items); err != nil {
+	var meanings []wordMeaning
+	if err := json.Unmarshal([]byte(content), &meanings); err != nil {
 		result.Error = "查词失败：返回的不是 JSON"
 		return result
 	}
-	for _, item := range items {
-		result.Meanings = append(result.Meanings, wordMeaning{
-			Pos: item.Pos, ZH: item.ZH,
-			Senses: []wordSense{{Definition: item.Meaning}},
-		})
+	for _, meaning := range meanings {
+		if meaning.Pos != "" || meaning.ZH != "" || len(meaning.Senses) > 0 {
+			result.Meanings = append(result.Meanings, meaning)
+		}
+	}
+	if len(result.Meanings) == 0 {
+		result.Error = "词典里没有这个词的释义"
 	}
 	return result
 }
@@ -313,9 +348,10 @@ func firstN(items []string, n int) []string {
 	return items
 }
 
-var htmlTagRe = regexp.MustCompile(`<[^>]+>`)
+var htmlTagRe = regexp.MustCompile(`(?i)</?(?:b|i|em|strong|span|br|sup|sub)\b[^>]*>`)
 
-// plainText drops the HTML tags Youdao wraps words in, such as <b>presence</b>.
+// plainText drops the HTML tags Youdao wraps words in, such as <b>presence</b>,
+// while keeping its register notes, which read as angle brackets too: <正式>.
 func plainText(s string) string {
 	if !strings.Contains(s, "<") {
 		return s

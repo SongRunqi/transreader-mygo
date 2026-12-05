@@ -7,101 +7,21 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// wordCard shows a looked-up word: its phonetics, meanings by part of speech,
-// examples, synonyms and related words, and a button that saves it.
+// wordCard shows a looked-up word as a dictionary entry: no card of its own,
+// so in the results list it reads as a page rather than a panel.
 func (a *app) wordCard(c *ui.Context, pal palette, it *item) {
-	ui.Column(c).Padding(14, 12).Radius(12).
-		Border(1, pal.border).Background(pal.tertiary).
-		Shadow(0, 2, 8, 0, pal.shadow).
-		Children(func() {
-			if it.Word == nil || it.Status == "loading" {
-				ui.Text(c, "查询中…").FontSize(13).TextColor(pal.muted)
-				return
-			}
-			w := it.Word
-			if w.Error != "" {
-				ui.Text(c, w.Error).FontSize(13).TextColor(pal.orange)
-				return
-			}
-
-			// The word, its phonetics and the two marks that act on it: say it
-			// aloud, and keep it. The star fills in gold once the word is kept.
-			saved := a.isSaved(w.Word)
-			ui.Row(c).Wrap().Gap(10).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, w.Word).Font(fontSerif).FontSize(22).FontWeight(600).TextColor(pal.text)
-				if w.Phonetic != "" {
-					ui.Text(c, plainText(w.Phonetic)).FontSize(12).TextColor(pal.muted)
-				}
-				ui.Spacer(c)
-				if iconButton(c, pal, iconVolume, "播放发音", pal.muted) {
-					a.pronounce(*w)
-				}
-				starButton(c, pal, saved, func() { a.toggleVocab(w, it.Text) })
-			})
-
-			for _, meaning := range w.Meanings {
-				ui.Row(c).Wrap().AlignItems(ui.Baseline).Gap(8).Margin(8, 0, 0, 0).
-					Children(func() {
-						if meaning.Pos != "" {
-							pos := strings.TrimSuffix(meaning.Pos, ".")
-							col, _ := pal.roleColor(strings.ToLower(pos))
-							ui.Text(c, pos).FontSize(10).TextColor(col).
-								Padding(1, 6).Radius(3).Background(col.Alpha(0.15))
-						}
-						if meaning.ZH != "" {
-							ui.Text(c, plainText(meaning.ZH)).FontSize(14).TextColor(pal.text)
-						}
-					})
-				for _, sense := range meaning.Senses {
-					if sense.Definition == "" && len(sense.Examples) == 0 {
-						continue
-					}
-					ui.Column(c).Margin(2, 0, 0, 16).Children(func() {
-						if sense.Definition != "" {
-							ui.Text(c, plainText(sense.Definition)).FontSize(12).TextColor(pal.muted).Selectable()
-						}
-						for _, ex := range sense.Examples {
-							ui.Text(c, plainText(ex.EN)).Font(fontSerif).FontSize(12).TextColor(pal.text).
-								Margin(3, 0, 0, 0).Selectable()
-							if ex.ZH != "" {
-								ui.Text(c, plainText(ex.ZH)).FontSize(11).TextColor(pal.muted.Alpha(0.8)).Selectable()
-							}
-						}
-					})
-				}
-			}
-
-			if len(w.Examples) > 0 {
-				ui.Text(c, "例句").FontSize(11).FontWeight(600).TextColor(pal.muted).Margin(12, 0, 4, 0)
-				for _, ex := range w.Examples {
-					if ex.EN == "" {
-						continue
-					}
-					ui.Text(c, ex.EN).Font(fontSerif).FontSize(12).TextColor(pal.text).Selectable()
-					if ex.ZH != "" {
-						ui.Text(c, plainText(ex.ZH)).FontSize(11).TextColor(pal.muted.Alpha(0.8)).Selectable()
-					}
-				}
-			}
-			if len(w.Synonyms) > 0 {
-				ui.Row(c).Wrap().AlignItems(ui.Baseline).Gap(6).Margin(12, 0, 0, 0).Children(func() {
-					ui.Text(c, "近义词").FontSize(11).TextColor(pal.muted)
-					for _, s := range w.Synonyms {
-						ui.Text(c, s).FontSize(11).TextColor(pal.primary)
-					}
-				})
-			}
-			if len(w.RelWords) > 0 {
-				ui.Row(c).Wrap().AlignItems(ui.Baseline).Gap(6).Margin(4, 0, 0, 0).Children(func() {
-					ui.Text(c, "相关词").FontSize(11).TextColor(pal.muted)
-					for _, s := range w.RelWords {
-						ui.Text(c, s).FontSize(11).TextColor(pal.primary)
-					}
-				})
-			}
-			ui.Text(c, "来源："+map[string]string{"youdao": "有道词典", "ai": "AI"}[w.Source]).
-				FontSize(10).TextColor(pal.muted.Alpha(0.6)).Margin(10, 0, 0, 0)
-		})
+	ui.Column(c).Padding(14, 12, 2, 12).MaxWidth(680).Children(func() {
+		if it.Word == nil || it.Status == "loading" {
+			ui.Text(c, "查询中…").FontSize(13).TextColor(pal.muted)
+			return
+		}
+		w := it.Word
+		if w.Error != "" {
+			ui.Text(c, w.Error).FontSize(13).TextColor(pal.orange)
+			return
+		}
+		a.wordEntry(c, pal, w, it.Text, false)
+	})
 }
 
 // addVocab saves a word with the meaning the popup shows.
@@ -180,32 +100,27 @@ func (a *app) vocabView(c *ui.Context, pal palette) {
 				}
 				for _, w := range words {
 					word := w.Word
-					ui.Column(c).Padding(10, 12).Radius(8).Border(1, pal.border).
-						Background(pal.tertiary).Children(func() {
+					ui.Column(c).Padding(6, 2, 6, 2).Children(func() {
 						ui.Row(c).AlignItems(ui.Baseline).Gap(8).Children(func() {
-							ui.Text(c, word).Font(fontSerif).FontSize(15).FontWeight(600).TextColor(pal.text)
-							if w.Pos != "" {
-								ui.Text(c, w.Pos).FontSize(10).TextColor(pal.muted)
+							ui.Text(c, word).Font(fontSerif).FontSize(14).FontWeight(600).TextColor(pal.text)
+							if pos := shortPos(w.Pos); pos != "" {
+								ui.Text(c, pos).Font(fontSerif).Italic().FontSize(11).TextColor(pal.muted)
 							}
 							if w.ZH != "" {
-								ui.Text(c, plainText(w.ZH)).FontSize(12).TextColor(pal.text).Grow(1)
-							} else {
-								ui.Spacer(c)
+								ui.Text(c, plainText(w.ZH)).FontSize(12).TextColor(pal.text)
 							}
+							ui.Spacer(c)
 							if iconButton(c, pal, iconVolume, "播放发音", pal.muted) {
 								a.pronounce(wordResult{Word: word})
 							}
-							if ui.Button(c, "删除").Clicked() {
+							starButton(c, pal, true, func() {
 								_, _ = a.vocab.remove(word)
 								a.reloadVocab()
-							}
+							})
 						})
-						if w.Meaning != "" {
-							ui.Text(c, plainText(w.Meaning)).FontSize(11).TextColor(pal.muted).Selectable()
-						}
 						if w.Context != "" {
-							ui.Text(c, w.Context).FontSize(11).TextColor(pal.muted.Alpha(0.7)).
-								Margin(4, 0, 0, 0)
+							ui.Text(c, plainText(w.Context)).FontSize(11).TextColor(pal.muted.Alpha(0.75)).
+								Margin(3, 0, 0, 0).Selectable()
 						}
 					})
 				}

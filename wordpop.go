@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -72,9 +73,9 @@ func (a *app) wordPopup(c *ui.Context, pal palette, anchor ui.Element, word stri
 
 	open := pop.Open
 	ui.Popover(c, anchor, &open, func() {
-		ui.Column(c).Width(320).Padding(14, 14, 12, 14).Gap(0).
-			Radius(12).Background(pal.bg).Border(1, pal.border).
-			Shadow(0, 10, 28, 0, ui.RGBA(0, 0, 0, 0.18)).
+		ui.Column(c).Width(320).Padding(13, 14, 11, 14).Gap(0).
+			Radius(11).Background(pal.bg).Border(1, pal.border).
+			Shadow(0, 12, 30, 0, ui.RGBA(0, 0, 0, 0.16)).
 			Children(func() {
 				a.mu.Lock()
 				loading, errText := pop.Loading, pop.Err
@@ -83,64 +84,30 @@ func (a *app) wordPopup(c *ui.Context, pal palette, anchor ui.Element, word stri
 					result = *pop.Result
 				}
 				a.mu.Unlock()
-				saved := a.isSaved(word)
 
-				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, word).Font(fontSerif).FontSize(18).FontWeight(600).TextColor(pal.text)
-					if result.Phonetic != "" {
-						ui.Text(c, plainText(result.Phonetic)).FontSize(11).TextColor(pal.muted)
-					}
-					ui.Spacer(c)
-					if loading || errText != "" {
+				if loading || errText != "" {
+					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+						ui.Text(c, word).Font(fontSerif).FontSize(wordPopSizes.word).
+							FontWeight(600).TextColor(pal.text)
+						if result.Phonetic != "" {
+							ui.Text(c, plainText(result.Phonetic)).FontSize(wordPopSizes.phon).TextColor(pal.muted)
+						}
+					})
+					if loading {
+						ui.Row(c).Gap(6).AlignItems(ui.Center).Margin(10, 0, 2, 0).Children(func() {
+							ui.Spinner(c).Size(11, 11)
+							ui.Text(c, "查询中…").FontSize(12).TextColor(pal.muted)
+						})
 						return
 					}
-					if iconButton(c, pal, iconVolume, "播放发音", pal.muted) {
-						a.pronounce(result)
-					}
-					starButton(c, pal, saved, func() { a.toggleVocab(&result, contextText) })
-				})
-
-				switch {
-				case loading:
-					ui.Row(c).Gap(6).AlignItems(ui.Center).Margin(10, 0, 2, 0).Children(func() {
-						ui.Spinner(c).Size(11, 11)
-						ui.Text(c, "查询中…").FontSize(12).TextColor(pal.muted)
-					})
-					return
-				case errText != "":
 					ui.Text(c, errText).FontSize(12).TextColor(pal.orange).Margin(10, 0, 2, 0)
 					return
 				}
 
-				if len(result.Meanings) == 0 {
-					return
-				}
-				ui.Box(c).Height(1).FillWidth().Background(pal.border.Alpha(0.7)).
-					Margin(10, 0, 10, 0)
-
-				for i, meaning := range result.Meanings {
-					if i >= 4 {
-						break
-					}
-					ui.Row(c).Wrap().AlignItems(ui.Baseline).Gap(7).
-						Margin(0, 0, 5, 0).Children(func() {
-						if pos := plainText(meaning.Pos); pos != "" {
-							col, _ := pal.roleColor(pos)
-							ui.Text(c, pos).FontSize(10).TextColor(col).
-								Padding(1, 5).Radius(3).Background(col.Alpha(0.15))
-						}
-						if zh := plainText(meaning.ZH); zh != "" {
-							ui.Text(c, zh).FontSize(12).TextColor(pal.text)
-						} else if len(meaning.Senses) > 0 {
-							ui.Text(c, plainText(meaning.Senses[0].Definition)).
-								FontSize(12).TextColor(pal.text)
-						}
-					})
-				}
-
-				if len(result.Meanings) > 4 {
-					ui.Text(c, "更多释义见查词卡片").
-						FontSize(10).TextColor(pal.muted.Alpha(0.7)).Margin(2, 0, 0, 0)
+				hidden := a.wordEntry(c, pal, &result, contextText, true)
+				if hidden > 0 {
+					ui.Text(c, fmt.Sprintf("还有 %d 个义项", hidden)).
+						FontSize(10.5).TextColor(pal.muted.Alpha(0.7)).Margin(8, 0, 0, 0)
 				}
 			})
 	})

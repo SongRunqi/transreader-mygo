@@ -42,3 +42,62 @@ func TestStarMarksSavedWord(t *testing.T) {
 		t.Errorf("word was not let go: %q", tt.Texts())
 	}
 }
+
+// TestWordEntryReadsAsADictionary checks the gloss layout: the part of speech
+// in the margin, the Chinese meaning with the English definition after it, and
+// examples hung under a dot — not the Collins tags and chips it replaced.
+func TestWordEntryReadsAsADictionary(t *testing.T) {
+	a := newTestApp()
+	a.items = []*item{{
+		ID: 1, Kind: kindWord, Text: "blast", Source: "selection", Status: "done", Started: time.Now(),
+		Word: &wordResult{
+			Word: "blast", Phonetic: "US /blæst/", Source: "youdao",
+			Meanings: []wordMeaning{
+				{Pos: "N-COUNT", ZH: "爆炸；冲击波", Senses: []wordSense{{
+					Definition: "a big explosion, especially one caused by a bomb",
+					Examples:   []wordExample{{EN: "250 people were killed in the blast.", ZH: "250 人在这次爆炸中丧生。"}},
+				}}},
+				{Pos: "V-T", ZH: "炸毁；爆破", Senses: []wordSense{{Definition: "to destroy something with explosives"}}},
+			},
+			Synonyms: []string{"detonation"},
+		},
+	}}
+	tt := ui.NewTester(a.view, 900, 560)
+	for _, want := range []string{
+		"n.",
+		"v.",
+		"爆炸；冲击波  —  a big explosion, especially one caused by a bomb",
+		"炸毁；爆破  —  to destroy something with explosives",
+		"250 people were killed in the blast.\u3000250 人在这次爆炸中丧生。",
+		"detonation",
+	} {
+		if !tt.HasText(want) {
+			t.Errorf("missing %q in %q", want, tt.Texts())
+		}
+	}
+	for _, unwanted := range []string{"N-COUNT", "V-T"} {
+		if tt.HasText(unwanted) {
+			t.Errorf("raw tag %q is still shown", unwanted)
+		}
+	}
+}
+
+// TestWordPopupShowsWhatFits checks the popup's four lines and the count it
+// leaves for the card.
+func TestWordPopupShowsWhatFits(t *testing.T) {
+	a := newTestApp()
+	w := &wordResult{Word: "blast", Source: "youdao"}
+	for _, pos := range []string{"N-COUNT", "V-T", "N-SING", "PHRASE"} {
+		w.Meanings = append(w.Meanings, wordMeaning{Pos: pos, ZH: pos, Senses: []wordSense{{Definition: pos}}})
+	}
+	w.Meanings = append(w.Meanings, wordMeaning{Pos: "ADJ", ZH: "adj", Senses: []wordSense{{Definition: "adj"}}})
+	a.wordPop = &wordPopState{Open: true, Word: "blast", Result: w}
+	a.items = []*item{{
+		ID: 1, Kind: kindTranslation, Text: "The blast burst.", Source: "paste", Status: "done", Started: time.Now(),
+		cards: []*cardPart{{done: true, s: Sentence{EN: "The blast burst.", ZH: "爆炸声。"}}},
+	}}
+	tt := ui.NewTester(a.view, 900, 700)
+	if !tt.HasText("还有 1 个义项") {
+		t.Errorf("no count of the rest: %q", tt.Texts())
+	}
+}

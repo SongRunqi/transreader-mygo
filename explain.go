@@ -82,7 +82,7 @@ func (a *app) askExplain() {
 
 		user := "句子：" + sentence + "\n选中片段：" + selected + "\n问题：" + question
 		var answer strings.Builder
-		err := a.client.stream(ctx, a.cfg, explainPrompt, user, func(delta string) {
+		err := a.client.stream(ctx, a.cfg, explainPrompt, user, 0.3, func(delta string) {
 			answer.WriteString(delta)
 			a.mu.Lock()
 			if a.explain == e {
