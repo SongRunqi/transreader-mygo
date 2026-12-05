@@ -2,6 +2,7 @@ package main
 
 import (
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -82,23 +83,29 @@ func TestWordEntryReadsAsADictionary(t *testing.T) {
 	}
 }
 
-// TestWordPopupShowsWhatFits checks the popup's lines and the count it leaves
-// for the card.
-func TestWordPopupShowsWhatFits(t *testing.T) {
+// TestWordPopupShowsEverySense checks the popup keeps all the meanings it has,
+// scrolling them, rather than promising the rest in a card that is not there.
+func TestWordPopupShowsEverySense(t *testing.T) {
 	a := newTestApp()
 	w := &wordResult{Word: "blast", Source: "youdao"}
-	for _, pos := range []string{"N-COUNT", "V-T", "N-SING", "PHRASE"} {
+	for _, pos := range []string{"N-COUNT", "V-T", "N-SING", "PHRASE", "ADJ"} {
 		w.Meanings = append(w.Meanings, wordMeaning{Pos: pos, ZH: pos, Senses: []wordSense{{Definition: pos}}})
 	}
-	w.Meanings = append(w.Meanings, wordMeaning{Pos: "ADJ", ZH: "adj", Senses: []wordSense{{Definition: "adj"}}})
 	a.wordPop = &wordPopState{Open: true, Word: "blast", Result: w}
 	a.items = []*item{{
 		ID: 1, Kind: kindTranslation, Text: "The blast burst.", Source: "paste", Status: "done", Started: time.Now(),
 		cards: []*cardPart{{done: true, s: Sentence{EN: "The blast burst.", ZH: "爆炸声。"}}},
 	}}
 	tt := ui.NewTester(a.view, 900, 700)
-	if !tt.HasText("还有 2 个义项") {
-		t.Errorf("no count of the rest: %q", tt.Texts())
+	for _, pos := range []string{"n.", "v.", "phr.", "adj."} {
+		if !tt.HasText(pos) {
+			t.Errorf("missing the %q sense: %q", pos, tt.Texts())
+		}
+	}
+	for _, texts := range tt.Texts() {
+		if strings.HasPrefix(texts, "还有") {
+			t.Errorf("popup still holds back senses: %q", texts)
+		}
 	}
 }
 

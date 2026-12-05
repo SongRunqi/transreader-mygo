@@ -1,7 +1,6 @@
 package main
 
 import (
-	"fmt"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -116,27 +115,22 @@ func shortPos(pos string) string {
 
 // wordEntry draws a word as a dictionary page does: the part of speech in the
 // margin, the Chinese meaning as the line, the English definition after it,
-// and examples hung under a dot. compact fits it in the popup, scrolling the
-// meanings under a fixed head, and hidden is how many senses did not fit.
-func (a *app) wordEntry(c *ui.Context, pal palette, w *wordResult, contextText string, compact bool) (hidden int) {
+// and examples hung under a dot. compact fits it in the popup, scrolling every
+// sense under a fixed head rather than leaving some out.
+func (a *app) wordEntry(c *ui.Context, pal palette, w *wordResult, contextText string, compact bool) {
 	s := wordCardSizes
 	if compact {
 		s = wordPopSizes
 	}
 	a.wordEntryHeader(c, pal, w, contextText, s)
+	body := func() { a.wordEntryBody(c, pal, w, s, compact) }
 	if compact {
 		// The popup must fit beside the word it hangs from, so its meanings
 		// scroll under the head rather than growing past the window.
-		ui.Scroll(c).MaxHeight(a.popupMaxHeight(c) - 58).Children(func() {
-			hidden = a.wordEntryBody(c, pal, w, s, compact)
-			if hidden > 0 {
-				ui.Text(c, fmt.Sprintf("还有 %d 个义项", hidden)).
-					FontSize(10.5).TextColor(pal.muted.Alpha(0.7)).Margin(8, 0, 0, 0)
-			}
-		})
-		return hidden
+		ui.Scroll(c).MaxHeight(a.popupMaxHeight(c) - 58).Children(body)
+		return
 	}
-	return a.wordEntryBody(c, pal, w, s, compact)
+	body()
 }
 
 // wordEntryHeader is the word, its phonetics and the two marks that act on it.
@@ -157,22 +151,7 @@ func (a *app) wordEntryHeader(c *ui.Context, pal palette, w *wordResult, context
 
 // wordEntryBody draws the meanings, their examples, and — on the card — the
 // synonyms and source beneath them.
-func (a *app) wordEntryBody(c *ui.Context, pal palette, w *wordResult, s glossSizes, compact bool) (hidden int) {
-	maxLines := 0
-	if compact {
-		maxLines = 3
-	}
-
-	total := 0
-	for _, m := range w.Meanings {
-		if len(m.Senses) == 0 {
-			total++
-			continue
-		}
-		total += len(m.Senses)
-	}
-
-	exampleShown := false
+func (a *app) wordEntryBody(c *ui.Context, pal palette, w *wordResult, s glossSizes, compact bool) {
 	line := func(pos, zh, def string, examples []wordExample) {
 		ui.Row(c).AlignItems(ui.Baseline).Gap(8).Margin(9, 0, 0, 0).Children(func() {
 			if pos != "" {
@@ -204,7 +183,7 @@ func (a *app) wordEntryBody(c *ui.Context, pal palette, w *wordResult, s glossSi
 					ui.RichText(c, spans...).LineHeight(1.55).Selectable()
 				}
 				for i, ex := range examples {
-					if ex.EN == "" || (compact && (i > 0 || exampleShown)) {
+					if ex.EN == "" || (compact && i > 0) {
 						continue
 					}
 					ui.Row(c).AlignItems(ui.Baseline).Gap(4).Margin(5, 0, 0, 0).Children(func() {
@@ -215,28 +194,19 @@ func (a *app) wordEntryBody(c *ui.Context, pal palette, w *wordResult, s glossSi
 						}
 						ui.RichText(c, exSpans...).Grow(1).LineHeight(1.55).Selectable()
 					})
-					exampleShown = true
 				}
 			})
 		})
 	}
 
-	shown := 0
 	zhShown := map[string]string{}
 	for _, m := range w.Meanings {
-		if maxLines > 0 && shown >= maxLines {
-			break
-		}
 		pos := shortPos(m.Pos)
 		if len(m.Senses) == 0 {
 			line(pos, m.ZH, "", nil)
-			shown++
 			continue
 		}
 		for i, sense := range m.Senses {
-			if maxLines > 0 && shown >= maxLines {
-				break
-			}
 			p, zh := "", ""
 			if i == 0 {
 				p = pos
@@ -247,15 +217,11 @@ func (a *app) wordEntryBody(c *ui.Context, pal palette, w *wordResult, s glossSi
 				}
 			}
 			line(p, zh, sense.Definition, sense.Examples)
-			shown++
 		}
-	}
-	if shown < total {
-		hidden = total - shown
 	}
 
 	if compact {
-		return hidden
+		return
 	}
 	if len(w.Synonyms) > 0 || len(w.RelWords) > 0 || w.Source != "" {
 		ui.Row(c).AlignItems(ui.Baseline).Gap(10).Wrap().Margin(13, 0, 0, 0).Children(func() {
@@ -273,5 +239,4 @@ func (a *app) wordEntryBody(c *ui.Context, pal palette, w *wordResult, s glossSi
 			}
 		})
 	}
-	return 0
 }
