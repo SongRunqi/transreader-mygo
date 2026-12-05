@@ -1,6 +1,7 @@
 package main
 
 import (
+	"math"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -175,5 +176,67 @@ func TestExamplesStayFoldedUntilAsked(t *testing.T) {
 	}
 	if tt.HasText(first) {
 		t.Fatalf("examples did not fold back: %q", tt.Texts())
+	}
+}
+
+// TestPopupOpensWhenTheWordIsRead checks that a quick lookup opens the popup
+// fully formed — no loading panel that then jumps — and that a slow one keeps
+// the word in the same place when the meanings arrive.
+func TestPopupOpensWhenTheWordIsRead(t *testing.T) {
+	a := newTestApp()
+	pop := &wordPopState{Open: true, Word: "study", Loading: true}
+	a.wordPop = pop
+	sentence := "The study shows that attention mechanisms matter."
+	a.items = []*item{{
+		ID: 1, Kind: kindTranslation, Text: sentence, Source: "selection", Status: "done", Started: time.Now(),
+		cards: []*cardPart{{done: true, s: Sentence{EN: sentence, ZH: "该研究表明……"}}},
+	}}
+	tt := ui.NewTester(a.view, 900, 700)
+
+	popup := func() (ui.Rect, bool) {
+		for _, n := range tt.AccessAll() {
+			if n.Role == ui.RolePopup {
+				return n.Bounds, true
+			}
+		}
+		return ui.Rect{}, false
+	}
+	if _, ok := popup(); ok {
+		t.Fatal("the popup opened before the answer arrived")
+	}
+
+	pop.Slow = true
+	a.refresh()
+	tt.SetSize(900, 700)
+	slowPopup, ok := popup()
+	if !ok {
+		t.Fatal("a slow lookup shows no progress at all")
+	}
+
+	pop.Slow, pop.Loading = false, false
+	pop.Result = &wordResult{Word: "study", Phonetic: "/ˈstʌdi/", Source: "youdao", Meanings: []wordMeaning{
+		{Pos: "N-COUNT", ZH: "研究；学习", Senses: []wordSense{{Definition: "the activity of learning"}}},
+	}}
+	a.refresh()
+	tt.SetSize(900, 700)
+
+	headerX := func(within ui.Rect) float32 {
+		for _, n := range tt.AccessAll() {
+			if n.Name == "study" && n.Bounds.Y >= within.Y && n.Bounds.Y < within.Y+within.H {
+				return n.Bounds.X
+			}
+		}
+		return -1
+	}
+	first := headerX(slowPopup)
+	if first < 60 {
+		t.Fatalf("the slow popup's word sits at x=%.1f, against the panel's edge", first)
+	}
+	full, ok := popup()
+	if !ok {
+		t.Fatal("the popup closed when the meanings arrived")
+	}
+	if next := headerX(full); math.Abs(float64(next-first)) > 0.5 {
+		t.Errorf("word moved from x=%.1f to x=%.1f when the meanings arrived", first, next)
 	}
 }

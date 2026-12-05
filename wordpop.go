@@ -13,8 +13,11 @@ type wordPopState struct {
 	Open    bool
 	Word    string
 	Loading bool
-	Result  *wordResult
-	Err     string
+	// Slow turns the spinner on when a lookup takes longer than a blink; until
+	// then the popup stays closed, so a quick answer opens it fully formed.
+	Slow   bool
+	Result *wordResult
+	Err    string
 }
 
 // openWordPopup looks a word up and shows it beside the word itself.
@@ -27,6 +30,19 @@ func (a *app) openWordPopup(word string, it *item, appName, url string) {
 	pop := a.wordPop
 	a.mu.Unlock()
 	a.refresh()
+
+	go func() {
+		time.Sleep(500 * time.Millisecond)
+		a.mu.Lock()
+		slow := a.wordPop == pop && pop.Loading
+		if slow {
+			pop.Slow = true
+		}
+		a.mu.Unlock()
+		if slow {
+			a.refresh()
+		}
+	}()
 
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
@@ -87,6 +103,13 @@ func (a *app) wordPopup(c *ui.Context, pal palette, anchor ui.Element, word stri
 		return
 	}
 
+	a.mu.Lock()
+	slow := pop.Slow
+	a.mu.Unlock()
+	if pop.Loading && !slow {
+		return
+	}
+
 	open := pop.Open
 	ui.Popover(c, anchor, &open, func() {
 		ui.Column(c).Width(320).Padding(13, 0, 11, 0).Gap(0).
@@ -102,7 +125,7 @@ func (a *app) wordPopup(c *ui.Context, pal palette, anchor ui.Element, word stri
 				a.mu.Unlock()
 
 				if loading || errText != "" {
-					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+					ui.Row(c).Gap(9).AlignItems(ui.Center).Padding(0, popupInset, 0, popupInset).Children(func() {
 						ui.Text(c, word).Font(fontSerif).FontSize(wordPopSizes.word).
 							FontWeight(600).TextColor(pal.text)
 						if result.Phonetic != "" {
@@ -110,13 +133,13 @@ func (a *app) wordPopup(c *ui.Context, pal palette, anchor ui.Element, word stri
 						}
 					})
 					if loading {
-						ui.Row(c).Gap(6).AlignItems(ui.Center).Margin(10, 0, 2, 0).Children(func() {
+						ui.Row(c).Gap(6).AlignItems(ui.Center).Margin(10, popupInset, 2, popupInset).Children(func() {
 							ui.Spinner(c).Size(11, 11)
 							ui.Text(c, "查询中…").FontSize(12).TextColor(pal.muted)
 						})
 						return
 					}
-					ui.Text(c, errText).FontSize(12).TextColor(pal.orange).Margin(10, 0, 2, 0)
+					ui.Text(c, errText).FontSize(12).TextColor(pal.orange).Margin(10, popupInset, 2, popupInset)
 					return
 				}
 
