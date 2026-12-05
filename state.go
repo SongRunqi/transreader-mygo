@@ -101,6 +101,10 @@ type app struct {
 	// root is the window's whole view, whose committed box tells how much room
 	// there is for a panel that must fit in it.
 	root ui.Handle
+
+	// examplesOpen holds the words whose example sentences the reader opened;
+	// they stay folded until asked for.
+	examplesOpen map[string]bool
 }
 
 // longTextPrompt is one selection waiting for a yes on the long-text

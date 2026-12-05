@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -91,6 +92,25 @@ var (
 	wordPopSizes  = glossSizes{word: 19, phon: 10, pos: 11, zh: 12.5, def: 10.5, ex: 11, gutter: 26}
 )
 
+// examplesShown reports whether the reader opened a word's examples.
+func (a *app) examplesShown(word string) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.examplesOpen[strings.ToLower(strings.TrimSpace(word))]
+}
+
+// toggleExamples folds a word's examples away, or opens them.
+func (a *app) toggleExamples(word string) {
+	key := strings.ToLower(strings.TrimSpace(word))
+	a.mu.Lock()
+	if a.examplesOpen == nil {
+		a.examplesOpen = map[string]bool{}
+	}
+	a.examplesOpen[key] = !a.examplesOpen[key]
+	a.mu.Unlock()
+	a.refresh()
+}
+
 // shortPos names a part of speech the way a dictionary's margin does, so the
 // Collins tags (N-COUNT, V-T) and the model's own (n.) read alike.
 func shortPos(pos string) string {
@@ -167,6 +187,18 @@ func (a *app) wordEntryHeader(c *ui.Context, pal palette, w *wordResult, context
 // wordEntryBody draws the meanings, their examples, and — on the card — the
 // synonyms and source beneath them.
 func (a *app) wordEntryBody(c *ui.Context, pal palette, w *wordResult, s glossSizes, compact bool) {
+	examplesOpen := a.examplesShown(w.Word)
+	exampleCount := 0
+	for _, m := range w.Meanings {
+		for _, sense := range m.Senses {
+			for _, ex := range sense.Examples {
+				if ex.EN != "" {
+					exampleCount++
+				}
+			}
+		}
+	}
+
 	line := func(pos, zh, def string, examples []wordExample) {
 		ui.Row(c).AlignItems(ui.Baseline).Gap(8).Margin(9, 0, 0, 0).Children(func() {
 			if pos != "" {
@@ -197,8 +229,11 @@ func (a *app) wordEntryBody(c *ui.Context, pal palette, w *wordResult, s glossSi
 				if len(spans) > 0 {
 					ui.RichText(c, spans...).LineHeight(1.55).Selectable()
 				}
-				for i, ex := range examples {
-					if ex.EN == "" || (compact && i > 0) {
+				if !examplesOpen {
+					return
+				}
+				for _, ex := range examples {
+					if ex.EN == "" {
 						continue
 					}
 					ui.Row(c).AlignItems(ui.Baseline).Gap(4).Margin(5, 0, 0, 0).Children(func() {
@@ -232,6 +267,25 @@ func (a *app) wordEntryBody(c *ui.Context, pal palette, w *wordResult, s glossSi
 				}
 			}
 			line(p, zh, sense.Definition, sense.Examples)
+		}
+	}
+
+	if exampleCount > 0 {
+		icon, label := iconChevronRight, fmt.Sprintf("例句 %d", exampleCount)
+		if examplesOpen {
+			icon, label = iconChevronDown, fmt.Sprintf("收起例句 %d", exampleCount)
+		}
+		row := ui.Row(c).AlignItems(ui.Center).Gap(4).Margin(10, 0, 0, 0).
+			Padding(2, 3).Radius(4).Cursor(ui.CursorPointer).Label(label)
+		if row.Hovered() {
+			row.Background(pal.text.Alpha(0.05))
+		}
+		row.Children(func() {
+			ui.Icon(c, icon).FontSize(9).TextColor(pal.muted)
+			ui.Text(c, label).FontSize(10.5).TextColor(pal.muted)
+		})
+		if row.Clicked() {
+			a.toggleExamples(w.Word)
 		}
 	}
 

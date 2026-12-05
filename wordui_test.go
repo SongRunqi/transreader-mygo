@@ -69,14 +69,14 @@ func TestWordEntryReadsAsADictionary(t *testing.T) {
 		"v.",
 		"爆炸；冲击波  —  a big explosion, especially one caused by a bomb",
 		"炸毁；爆破  —  to destroy something with explosives",
-		"250 people were killed in the blast.\u3000250 人在这次爆炸中丧生。",
+		"例句 1",
 		"detonation",
 	} {
 		if !tt.HasText(want) {
 			t.Errorf("missing %q in %q", want, tt.Texts())
 		}
 	}
-	for _, unwanted := range []string{"N-COUNT", "V-T"} {
+	for _, unwanted := range []string{"N-COUNT", "V-T", "250 people were killed in the blast.\u3000250 人在这次爆炸中丧生。"} {
 		if tt.HasText(unwanted) {
 			t.Errorf("raw tag %q is still shown", unwanted)
 		}
@@ -139,5 +139,41 @@ func TestWordPopupFitsTheWindow(t *testing.T) {
 	}
 	if popup.Bounds.Y < 0 || popup.Bounds.Y+popup.Bounds.H > 400 {
 		t.Fatalf("popup %+v does not fit the 400pt window", popup.Bounds)
+	}
+}
+
+// TestExamplesStayFoldedUntilAsked checks that the example sentences are out
+// of the way by default and open, and fold back, on a click.
+func TestExamplesStayFoldedUntilAsked(t *testing.T) {
+	a := newTestApp()
+	a.items = []*item{{
+		ID: 1, Kind: kindWord, Text: "blast", Source: "selection", Status: "done", Started: time.Now(),
+		Word: &wordResult{Word: "blast", Source: "youdao", Meanings: []wordMeaning{{
+			Pos: "N-COUNT", ZH: "爆炸；冲击波",
+			Senses: []wordSense{
+				{Definition: "a big explosion", Examples: []wordExample{{EN: "250 people were killed in the blast.", ZH: "250 人在这次爆炸中丧生。"}}},
+				{Definition: "a strong movement of air", Examples: []wordExample{{EN: "A blast of cold air hit him.", ZH: "一股冷风扑面而来。"}}},
+			},
+		}}},
+	}}
+	tt := ui.NewTester(a.view, 900, 700)
+	first := "250 people were killed in the blast.\u3000250 人在这次爆炸中丧生。"
+	if tt.HasText(first) {
+		t.Fatalf("examples show before being asked for: %q", tt.Texts())
+	}
+	if !tt.HasText("例句 2") {
+		t.Fatalf("no way to open the examples: %q", tt.Texts())
+	}
+	if err := tt.Click("例句 2"); err != nil {
+		t.Fatal(err)
+	}
+	if !tt.HasText(first) || !tt.HasText("收起例句 2") {
+		t.Fatalf("examples did not open: %q", tt.Texts())
+	}
+	if err := tt.Click("收起例句 2"); err != nil {
+		t.Fatal(err)
+	}
+	if tt.HasText(first) {
+		t.Fatalf("examples did not fold back: %q", tt.Texts())
 	}
 }
