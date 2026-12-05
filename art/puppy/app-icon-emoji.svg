@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#3D6480"/>
+      <stop offset="1" stop-color="#20394A"/>
+    </linearGradient>
+    <radialGradient id="light" cx="0.3" cy="0.16" r="0.9">
+      <stop offset="0" stop-color="#77A2BC" stop-opacity="0.32"/>
+      <stop offset="0.55" stop-color="#77A2BC" stop-opacity="0.10"/>
+      <stop offset="1" stop-color="#77A2BC" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="fur" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FDEBCB"/>
+      <stop offset="0.62" stop-color="#F4D3A0"/>
+      <stop offset="1" stop-color="#EEC084"/>
+    </linearGradient>
+    <filter id="shadow" x="-40%" y="-40%" width="180%" height="180%">
+      <feDropShadow dx="0" dy="2.6" stdDeviation="3.4" flood-color="#0A1720" flood-opacity="1"/>
+    </filter>
+    <filter id="soft" x="-60%" y="-60%" width="220%" height="220%">
+      <feGaussianBlur stdDeviation="10"/>
+    </filter>
+    <path id="icon-shape" d="M 285 100 H 739 C 850.0 100 924 174.0 924 285 V 739 C 924 850.0 850.0 924 739 924 H 285 C 174.0 924 100 850.0 100 739 V 285 C 100 174.0 174.0 100 285 100 Z"/>
+    <clipPath id="icon-clip"><use href="#icon-shape"/></clipPath>
+  </defs>
+
+  <g clip-path="url(#icon-clip)">
+    <use href="#icon-shape" fill="url(#bg)"/>
+    <rect width="1024" height="1024" fill="url(#light)"/>
+
+    <!-- a faint halo keeps the face from floating on the flat gradient -->
+    <circle cx="512" cy="500" r="330" fill="#F6EDDD" opacity="0.055"/>
+
+    <g transform="translate(106.40,93.73) scale(8.45)">
+      <!-- shadow of the silhouette alone -->
+      <g filter="url(#shadow)" fill="#0A1720" opacity="0.30">
+        <path d="M 31 30 C 20 25 8 32 6.5 44 C 5.5 54 8 66 14.5 73 C 16.8 76 20.5 75 21 71.5 C 21.8 64 23 54 27 46 C 29.5 41 31 35 31 30 Z"/><path d="M 65 30 C 76 25 88 32 89.5 44 C 90.5 54 88 66 81.5 73 C 79.2 76 75.5 75 75 71.5 C 74.2 64 73 54 69 46 C 66.5 41 65 35 65 30 Z"/><path d="M 48 24 C 62 24 70 33 71 46 C 71.5 56 67.5 64 61 68.5 C 56.5 71.5 52.5 72.5 48 72.5 C 43.5 72.5 39.5 71.5 35 68.5 C 28.5 64 24.5 56 25 46 C 26 33 34 24 48 24 Z"/>
+      </g>
+    </g>
+    <g transform="translate(106.40,93.73) scale(8.45)">
+      <mask id="k"><rect width="96" height="96" fill="white"/><g fill="black" color="black"><path d="M 31 30 C 20 25 8 32 6.5 44 C 5.5 54 8 66 14.5 73 C 16.8 76 20.5 75 21 71.5 C 21.8 64 23 54 27 46 C 29.5 41 31 35 31 30 Z" fill="none" stroke="black" stroke-width="3.4"/><path d="M 65 30 C 76 25 88 32 89.5 44 C 90.5 54 88 66 81.5 73 C 79.2 76 75.5 75 75 71.5 C 74.2 64 73 54 69 46 C 66.5 41 65 35 65 30 Z" fill="none" stroke="black" stroke-width="3.4"/></g></mask><g mask="url(#k)"><g fill="#9A633E"><path d="M 31 30 C 20 25 8 32 6.5 44 C 5.5 54 8 66 14.5 73 C 16.8 76 20.5 75 21 71.5 C 21.8 64 23 54 27 46 C 29.5 41 31 35 31 30 Z"/><path d="M 65 30 C 76 25 88 32 89.5 44 C 90.5 54 88 66 81.5 73 C 79.2 76 75.5 75 75 71.5 C 74.2 64 73 54 69 46 C 66.5 41 65 35 65 30 Z"/></g><path d="M 48 24 C 62 24 70 33 71 46 C 71.5 56 67.5 64 61 68.5 C 56.5 71.5 52.5 72.5 48 72.5 C 43.5 72.5 39.5 71.5 35 68.5 C 28.5 64 24.5 56 25 46 C 26 33 34 24 48 24 Z" fill="url(#fur)"/></g><g fill="#33251A" color="#33251A"><circle cx="39.5" cy="47.5" r="5.2"/><circle cx="56.5" cy="47.5" r="5.2"/><path d="M 41.5 58 C 41.5 55.6 44 54.2 48 54.2 C 52 54.2 54.5 55.6 54.5 58 C 54.5 60.8 51.8 63.2 48 63.2 C 44.2 63.2 41.5 60.8 41.5 58 Z"/><path d="M 48 63.4 L 48 66.6 M 48 66.6 C 45.4 69 42.8 68.6 41.8 67.2 M 48 66.6 C 50.6 69 53.2 68.6 54.2 67.2" stroke="currentColor" stroke-width="2.6" fill="none" stroke-linecap="round"/></g><g fill="#FFF6E6"><circle cx="37.7" cy="45.6" r="1.5"/><circle cx="54.7" cy="45.6" r="1.5"/></g><path d="M 43.4 64.6 C 43.4 64.6 43.4 77.4 48 77.4 C 52.6 77.4 52.6 64.6 52.6 64.6 Z" fill="#E8795C"/><path d="M 48 68 L 48 74.6" stroke="#C06438" stroke-width="1.2" stroke-linecap="round" opacity="0.55"/>
+      <!-- blush -->
+      <ellipse cx="35" cy="56" rx="6.2" ry="4" fill="#E8795C" opacity="0.22" filter="url(#soft)"/>
+      <ellipse cx="61" cy="56" rx="6.2" ry="4" fill="#E8795C" opacity="0.22" filter="url(#soft)"/>
+    </g>
+
+    <!-- inner rim light, the way macOS icons catch light at the top -->
+    <use href="#icon-shape" fill="none" stroke="#FFFFFF" stroke-opacity="0.13" stroke-width="2"/>
+  </g>
+</svg>
