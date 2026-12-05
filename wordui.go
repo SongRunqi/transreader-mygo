@@ -72,6 +72,14 @@ func (a *app) isSaved(word string) bool {
 	return false
 }
 
+const (
+	// popupInset is the padding of the popup's head and text.
+	popupInset float32 = 14
+	// scrollbarWidth keeps the text clear of the popup's scroll bar, which sits
+	// at the panel's edge.
+	scrollbarWidth float32 = 10
+)
+
 // glossSizes are the type sizes of a word entry: the card's, or the popup's
 // when compact.
 type glossSizes struct {
@@ -122,21 +130,28 @@ func (a *app) wordEntry(c *ui.Context, pal palette, w *wordResult, contextText s
 	if compact {
 		s = wordPopSizes
 	}
-	a.wordEntryHeader(c, pal, w, contextText, s)
-	body := func() { a.wordEntryBody(c, pal, w, s, compact) }
 	if compact {
 		// The popup must fit beside the word it hangs from, so its meanings
-		// scroll under the head rather than growing past the window.
-		ui.Scroll(c).MaxHeight(a.popupMaxHeight(c) - 58).Children(body)
+		// scroll under the head rather than growing past the window. The scroll
+		// runs to the panel's edge, where its bar sits over padding instead of
+		// the text or the gutter.
+		a.wordEntryHeader(c, pal, w, contextText, s, popupInset)
+		ui.Scroll(c).ScrollbarInsets(6, 2, 6, 0).
+			MaxHeight(a.popupMaxHeight(c) - 58).Children(func() {
+			ui.Column(c).Padding(0, popupInset+scrollbarWidth, 0, popupInset).Children(func() {
+				a.wordEntryBody(c, pal, w, s, true)
+			})
+		})
 		return
 	}
-	body()
+	a.wordEntryHeader(c, pal, w, contextText, s, 0)
+	a.wordEntryBody(c, pal, w, s, false)
 }
 
 // wordEntryHeader is the word, its phonetics and the two marks that act on it.
-func (a *app) wordEntryHeader(c *ui.Context, pal palette, w *wordResult, contextText string, s glossSizes) {
+func (a *app) wordEntryHeader(c *ui.Context, pal palette, w *wordResult, contextText string, s glossSizes, padX float32) {
 	saved := a.isSaved(w.Word)
-	ui.Row(c).AlignItems(ui.Center).Gap(9).Children(func() {
+	ui.Row(c).AlignItems(ui.Center).Gap(9).Padding(0, padX, 0, padX).Children(func() {
 		ui.Text(c, w.Word).Font(fontSerif).FontSize(s.word).FontWeight(600).TextColor(pal.text)
 		if w.Phonetic != "" {
 			ui.Text(c, plainText(w.Phonetic)).FontSize(s.phon).TextColor(pal.muted)

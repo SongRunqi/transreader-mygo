@@ -89,7 +89,7 @@ func (a *app) wordPopup(c *ui.Context, pal palette, anchor ui.Element, word stri
 
 	open := pop.Open
 	ui.Popover(c, anchor, &open, func() {
-		ui.Column(c).Width(320).Padding(13, 14, 11, 14).Gap(0).
+		ui.Column(c).Width(320).Padding(13, 0, 11, 0).Gap(0).
 			Radius(11).Background(pal.bg).Border(1, pal.border).
 			Shadow(0, 12, 30, 0, ui.RGBA(0, 0, 0, 0.16)).
 			Children(func() {
