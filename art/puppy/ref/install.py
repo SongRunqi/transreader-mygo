@@ -18,6 +18,7 @@ def menu():
     subprocess.run([
         "magick", os.path.join(HERE, "line-source.jpeg"),
         "-colorspace", "gray", "-threshold", "50%", "-negate",
+        "-morphology", "Dilate", "Disk:16",
         "-alpha", "copy", "-channel", "RGB", "-fill", "black", "-colorize", "100",
         "-trim", "+repage", "-bordercolor", "none", "-border", "60",
         "-resize", "34x34", "-background", "none", "-gravity", "center",
