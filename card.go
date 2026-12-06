@@ -131,9 +131,9 @@ func (a *app) sentenceEN(c *ui.Context, pal palette, it *item, s *Sentence, inde
 					if word := cleanWord(token.text); word != "" {
 						if w.Clicked() {
 							// The page showed a word where it was clicked.
-							a.openWordPopup(word, it, it.SourceApp, it.SourceURL)
+							a.openWordPopup(word, it, index, i, it.SourceApp, it.SourceURL)
 						}
-						a.wordPopup(c, pal, w, word, s.EN)
+						a.wordPopup(c, pal, w, word, s.EN, it, index, i)
 					}
 					continue
 				}

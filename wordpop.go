@@ -10,9 +10,14 @@ import (
 // wordPopState is the popup that shows a word looked up where it was clicked,
 // as the page's words did: the reading list stays as it was.
 type wordPopState struct {
-	Open    bool
-	Word    string
-	Loading bool
+	Open bool
+	Word string
+	// The occurrence the popup hangs from — this item, this sentence, this
+	// token — not every word spelled the same, which stands in other sentences.
+	Item     *item
+	Sentence int
+	Token    int
+	Loading  bool
 	// Slow turns the spinner on when a lookup takes longer than a blink; until
 	// then the popup stays closed, so a quick answer opens it fully formed.
 	Slow   bool
@@ -21,12 +26,12 @@ type wordPopState struct {
 }
 
 // openWordPopup looks a word up and shows it beside the word itself.
-func (a *app) openWordPopup(word string, it *item, appName, url string) {
+func (a *app) openWordPopup(word string, it *item, sentence, token int, appName, url string) {
 	if word == "" {
 		return
 	}
 	a.mu.Lock()
-	a.wordPop = &wordPopState{Open: true, Word: word, Loading: true}
+	a.wordPop = &wordPopState{Open: true, Word: word, Item: it, Sentence: sentence, Token: token, Loading: true}
 	pop := a.wordPop
 	a.mu.Unlock()
 	a.refresh()
@@ -95,11 +100,12 @@ func (a *app) popupMaxHeight(c *ui.Context) float32 {
 // wordPopup draws the popup under the word it explains, when that word is the
 // one being looked up. The word's own line holds everything one does with it —
 // hear it, keep it — in two small marks, so the meanings below get the room.
-func (a *app) wordPopup(c *ui.Context, pal palette, anchor ui.Element, word string, contextText string) {
+func (a *app) wordPopup(c *ui.Context, pal palette, anchor ui.Element, word string, contextText string, it *item, sentence, token int) {
 	a.mu.Lock()
 	pop := a.wordPop
 	a.mu.Unlock()
-	if pop == nil || pop.Word != word {
+	if pop == nil || pop.Word != word ||
+		pop.Item != it || pop.Sentence != sentence || pop.Token != token {
 		return
 	}
 

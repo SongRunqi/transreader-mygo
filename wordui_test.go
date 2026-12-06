@@ -17,14 +17,15 @@ func TestStarMarksSavedWord(t *testing.T) {
 	a := newTestApp()
 	a.vocab = newVocab(filepath.Join(t.TempDir(), "vocab.json"))
 	a.reloadVocab()
-	a.wordPop = &wordPopState{Open: true, Word: "presence", Result: &wordResult{
-		Word: "presence", Phonetic: "/ˈprezns/", Source: "youdao",
-		Meanings: []wordMeaning{{Pos: "n.", ZH: "存在；出席；在场"}},
-	}}
-	a.items = []*item{{
+	it := &item{
 		ID: 1, Kind: kindTranslation, Text: "Her presence filled the room.", Source: "paste",
 		Status: "done", Started: time.Now(),
 		cards: []*cardPart{{done: true, s: Sentence{EN: "Her presence filled the room.", ZH: "她的存在充满了房间。"}}},
+	}
+	a.items = []*item{it}
+	a.wordPop = &wordPopState{Open: true, Word: "presence", Item: it, Token: 1, Result: &wordResult{
+		Word: "presence", Phonetic: "/ˈprezns/", Source: "youdao",
+		Meanings: []wordMeaning{{Pos: "n.", ZH: "存在；出席；在场"}},
 	}}
 
 	tt := ui.NewTester(a.view, 900, 700)
@@ -92,11 +93,12 @@ func TestWordPopupShowsEverySense(t *testing.T) {
 	for _, pos := range []string{"N-COUNT", "V-T", "N-SING", "PHRASE", "ADJ"} {
 		w.Meanings = append(w.Meanings, wordMeaning{Pos: pos, ZH: pos, Senses: []wordSense{{Definition: pos}}})
 	}
-	a.wordPop = &wordPopState{Open: true, Word: "blast", Result: w}
-	a.items = []*item{{
+	it := &item{
 		ID: 1, Kind: kindTranslation, Text: "The blast burst.", Source: "paste", Status: "done", Started: time.Now(),
 		cards: []*cardPart{{done: true, s: Sentence{EN: "The blast burst.", ZH: "爆炸声。"}}},
-	}}
+	}
+	a.items = []*item{it}
+	a.wordPop = &wordPopState{Open: true, Word: "blast", Item: it, Token: 1, Result: w}
 	tt := ui.NewTester(a.view, 900, 700)
 	for _, pos := range []string{"n.", "v.", "phr.", "adj."} {
 		if !tt.HasText(pos) {
@@ -121,11 +123,12 @@ func TestWordPopupFitsTheWindow(t *testing.T) {
 			Examples:   []wordExample{{EN: "An example sentence with the word blast in it.", ZH: "一个包含 blast 的例句。"}},
 		}}})
 	}
-	a.wordPop = &wordPopState{Open: true, Word: "eardrum", Result: w}
-	a.items = []*item{{
+	it := &item{
 		ID: 1, Kind: kindTranslation, Text: "The blast burst the eardrum.", Source: "paste", Status: "done", Started: time.Now(),
 		cards: []*cardPart{{done: true, s: Sentence{EN: "The blast burst the eardrum.", ZH: "爆炸声震破了耳鼓。"}}},
-	}}
+	}
+	a.items = []*item{it}
+	a.wordPop = &wordPopState{Open: true, Word: "eardrum", Item: it, Token: 4, Result: w}
 	tt := ui.NewTester(a.view, 900, 400)
 	tt.SetSize(900, 400)
 	var popup *ui.AccessInfo
@@ -184,13 +187,14 @@ func TestExamplesStayFoldedUntilAsked(t *testing.T) {
 // the word in the same place when the meanings arrive.
 func TestPopupOpensWhenTheWordIsRead(t *testing.T) {
 	a := newTestApp()
-	pop := &wordPopState{Open: true, Word: "study", Loading: true}
-	a.wordPop = pop
 	sentence := "The study shows that attention mechanisms matter."
-	a.items = []*item{{
+	it := &item{
 		ID: 1, Kind: kindTranslation, Text: sentence, Source: "selection", Status: "done", Started: time.Now(),
 		cards: []*cardPart{{done: true, s: Sentence{EN: sentence, ZH: "该研究表明……"}}},
-	}}
+	}
+	a.items = []*item{it}
+	pop := &wordPopState{Open: true, Word: "study", Item: it, Token: 1, Loading: true}
+	a.wordPop = pop
 	tt := ui.NewTester(a.view, 900, 700)
 
 	popup := func() (ui.Rect, bool) {
@@ -238,5 +242,35 @@ func TestPopupOpensWhenTheWordIsRead(t *testing.T) {
 	}
 	if next := headerX(full); math.Abs(float64(next-first)) > 0.5 {
 		t.Errorf("word moved from x=%.1f to x=%.1f when the meanings arrived", first, next)
+	}
+}
+
+// TestWordPopupHangsFromTheClickedWordOnly checks that a word repeated in
+// other sentences does not raise a popup of its own: the lookup belongs to the
+// occurrence that was clicked.
+func TestWordPopupHangsFromTheClickedWordOnly(t *testing.T) {
+	a := newTestApp()
+	it := &item{
+		ID: 1, Kind: kindTranslation, Text: "The blast burst. A second blast followed.",
+		Source: "paste", Status: "done", Started: time.Now(),
+		cards: []*cardPart{
+			{done: true, s: Sentence{EN: "The blast burst.", ZH: "爆炸声。"}},
+			{done: true, s: Sentence{EN: "A second blast followed.", ZH: "随后又是一声爆炸。"}},
+		},
+	}
+	a.items = []*item{it}
+	a.wordPop = &wordPopState{Open: true, Word: "blast", Item: it, Token: 1, Result: &wordResult{
+		Word: "blast", Source: "youdao",
+		Meanings: []wordMeaning{{Pos: "n.", ZH: "爆炸"}},
+	}}
+	tt := ui.NewTester(a.view, 900, 700)
+	popups := 0
+	for _, n := range tt.AccessAll() {
+		if n.Role == ui.RolePopup {
+			popups++
+		}
+	}
+	if popups != 1 {
+		t.Fatalf("%d popups drawn for one clicked word", popups)
 	}
 }
