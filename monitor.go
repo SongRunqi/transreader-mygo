@@ -45,6 +45,14 @@ func newMonitor(a *app, sys desktop.System) *monitor {
 	return &monitor{app: a, desktop: sys}
 }
 
+// noteOwnCopy tells the monitor that the app itself put text on the
+// clipboard, so clipboard mode does not translate it as the reader's copy.
+func (m *monitor) noteOwnCopy(text string) {
+	m.mu.Lock()
+	m.lastClipboard = text
+	m.mu.Unlock()
+}
+
 func (m *monitor) isRunning() bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -202,8 +210,14 @@ func (m *monitor) poll() {
 
 	// Clipboard mode: translate what the user copies, in any app.
 	if m.app.cfg.ClipboardTranslateEnabled {
-		if clip := mygo.Clipboard.ReadText(); strings.TrimSpace(clip) != "" && clip != m.lastClipboard {
+		clip := mygo.Clipboard.ReadText()
+		m.mu.Lock()
+		copied := strings.TrimSpace(clip) != "" && clip != m.lastClipboard
+		if copied {
 			m.lastClipboard = clip
+		}
+		m.mu.Unlock()
+		if copied {
 			m.app.enqueue(strings.TrimSpace(clip), "paste")
 			return
 		}

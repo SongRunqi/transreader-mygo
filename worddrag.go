@@ -35,13 +35,17 @@ func (d wordDrag) rangeOf() (int, int) {
 }
 
 // trackWordDrag starts a drag on the word pressed this frame, follows the
-// pointer while it stays down, and opens the panel when it is let go over more
-// than one word.
+// pointer while it stays down, and keeps the words as the selection when it is
+// let go over more than one word.
 func (a *app) trackWordDrag(it *item, s *Sentence, index int, tokens []wordToken, pressed bool, hovered int) {
 	switch {
 	case pressed && hovered >= 0:
 		if !a.wordDrag.active || a.wordDrag.sent != s {
 			a.wordDrag = wordDrag{active: true, item: it, sent: s, index: index, from: hovered, to: hovered}
+			// A new press starts a new pick: the one before lets go.
+			if a.currentSelection() != nil {
+				a.clearSelection()
+			}
 			return
 		}
 		a.wordDrag.to = hovered
@@ -68,7 +72,9 @@ func (a *app) trackWordDrag(it *item, s *Sentence, index int, tokens []wordToken
 			}
 		}
 		if phrase := strings.Join(parts, " "); phrase != "" {
-			a.openExplain(drag.item, drag.sent, drag.index, phrase)
+			// The phrase stays picked, with the bar of what to do with it:
+			// explaining is one choice among them, not what letting go does.
+			a.selectPhrase(drag.item, drag.sent, drag.index, lo, hi, phrase)
 		}
 	}
 }

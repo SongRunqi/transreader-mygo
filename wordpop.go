@@ -31,6 +31,7 @@ func (a *app) openWordPopup(word string, it *item, sentence, token int, appName,
 		return
 	}
 	a.mu.Lock()
+	a.dropSelectionLocked(a.selection) // a click on one word ends a pick of several
 	a.wordPop = &wordPopState{Open: true, Word: word, Item: it, Sentence: sentence, Token: token, Loading: true}
 	pop := a.wordPop
 	a.mu.Unlock()

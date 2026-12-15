@@ -62,6 +62,9 @@ var starFillSVG []byte
 //go:embed icons/volume-up-fill.svg
 var volumeSVG []byte
 
+//go:embed icons/x-lg.svg
+var xSVG []byte
+
 var (
 	iconClipboard    = ui.MustParseSVG(clipboardSVG)
 	iconPin          = ui.MustParseSVG(pinSVG)
@@ -81,4 +84,5 @@ var (
 	iconStar         = ui.MustParseSVG(starSVG)
 	iconStarFill     = ui.MustParseSVG(starFillSVG)
 	iconVolume       = ui.MustParseSVG(volumeSVG)
+	iconX            = ui.MustParseSVG(xSVG)
 )
