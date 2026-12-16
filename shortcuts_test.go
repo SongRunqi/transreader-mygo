@@ -57,6 +57,7 @@ func TestShortcutRecorder(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	a := newTestApp()
 	a.settingsForm = a.formFromConfig()
+	a.settingsForm.Section = "shortcuts"
 	a.tab = tabSettings
 	tt := ui.NewTester(a.view, 900, 700)
 	if err := tt.Click("截取翻译 快捷键"); err != nil {
@@ -78,8 +79,13 @@ func TestShortcutRecorder(t *testing.T) {
 	if got != "option+cmd+y" {
 		t.Fatalf("recorded %q, want option+cmd+y", got)
 	}
-	if !tt.HasText("⌥⌘Y") {
-		t.Fatalf("the recorder does not show the new shortcut: %q", tt.Texts())
+	for _, cap := range shortcutCaps("option+cmd+y") {
+		if !tt.HasText(cap) {
+			t.Fatalf("the recorder does not show the key %q: %q", cap, tt.Texts())
+		}
+	}
+	if got := loadConfig().shortcut("capture_translate"); got != "option+cmd+y" {
+		t.Fatalf("the shortcut was not saved at once: %q", got)
 	}
 }
 
@@ -89,6 +95,7 @@ func TestShortcutRecorderCancel(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	a := newTestApp()
 	a.settingsForm = a.formFromConfig()
+	a.settingsForm.Section = "shortcuts"
 	a.tab = tabSettings
 	tt := ui.NewTester(a.view, 900, 700)
 	if err := tt.Click("截取翻译 快捷键"); err != nil {
@@ -173,5 +180,60 @@ func TestApplySettingsSavesShortcut(t *testing.T) {
 	a.applySettings(form)
 	if got := loadConfig().shortcut("capture_translate"); got != "cmd+shift+y" {
 		t.Fatalf("saved shortcut is %q, want cmd+shift+y", got)
+	}
+}
+
+// TestShortcutConflictSwap records a combination another row uses: nothing
+// changes until the user swaps the two.
+func TestShortcutConflictSwap(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	a := newTestApp()
+	a.settingsForm = a.formFromConfig()
+	a.settingsForm.Section = "shortcuts"
+	a.tab = tabSettings
+	tt := ui.NewTester(a.view, 900, 700)
+	if err := tt.Click("截取翻译 快捷键"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Key(ui.Alt|ui.Super, ui.KeyW) // option+cmd+w, the window's own
+	if a.settingsForm.Conflict.Other != "toggle_window" {
+		t.Fatalf("conflict = %+v", a.settingsForm.Conflict)
+	}
+	if got := a.cfg.shortcut("capture_translate"); got != defaultShortcuts["capture_translate"] {
+		t.Fatalf("a clashing shortcut was saved: %q", got)
+	}
+	tt.Advance(time.Second) // the choice unfolds under the row
+	if err := tt.Click("交换两者"); err != nil {
+		t.Fatal(err)
+	}
+	cfg := loadConfig()
+	if cfg.shortcut("capture_translate") != "option+cmd+w" ||
+		cfg.shortcut("toggle_window") != defaultShortcuts["capture_translate"] {
+		t.Fatalf("after the swap: capture %q, window %q", cfg.shortcut("capture_translate"), cfg.shortcut("toggle_window"))
+	}
+}
+
+// TestShortcutRecorderRefuses presses a key without a modifier and a
+// combination the system keeps: the recorder shakes and keeps listening.
+func TestShortcutRecorderRefuses(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	a := newTestApp()
+	a.settingsForm = a.formFromConfig()
+	a.settingsForm.Section = "shortcuts"
+	a.tab = tabSettings
+	tt := ui.NewTester(a.view, 900, 700)
+	if err := tt.Click("截取翻译 快捷键"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Key(0, ui.KeyY)
+	tt.Key(ui.Super, ui.KeyQ)
+	if a.recording != "capture_translate" {
+		t.Fatalf("the recorder stopped: %q", a.recording)
+	}
+	if a.settingsForm.Shake["capture_translate"] != 2 {
+		t.Fatalf("shakes = %d", a.settingsForm.Shake["capture_translate"])
+	}
+	if a.settingsForm.Notice.Text == "" {
+		t.Fatal("no reason shown")
 	}
 }

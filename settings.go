@@ -1,9 +1,14 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net/url"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/plugins/updater"
@@ -12,36 +17,57 @@ import (
 	"transreader-go/modules/desktop"
 )
 
-// settingsState is what the settings window edits, a copy of the config so
-// Cancel leaves it alone.
+// settingsState is what the settings page edits. Every change is written
+// back to the config as it is made (commitSettings); text is written when
+// the field loses the focus or Enter is pressed.
 type settingsState struct {
-	Provider       string
-	Providers      []string
-	APIKey         string
-	Model          string
-	DisplayMode    int // 0 read, 1 analyze
+	Section string // the sidebar item shown
+	Query   string // the sidebar's search
+
+	Provider  string
+	Providers []string
+	APIKey    string
+	ShowKey   bool
+	Model     string // the custom model; empty uses the provider's default
+
+	DisplayMode int // 0 read, 1 analyze
+
 	Monitor        bool
 	MonitorSeconds float64
 	AppMode        int // 0 include, 1 exclude
 	SelectAction   int // 0 the selection bar, 1 translate at once
-	Apps           string
-	ExcludedApps   string
+	Apps           []string
+	ExcludedApps   []string
 	AppChoices     []string
-	AppChoice      string
+	AppPicker      bool
+	AppQuery       string
+	URLs           []string
+	URLDraft       string
+	URLError       string
 	Pages          []pageChoice
-	PageChoice     string
+	PagePicker     bool
 	PageStatus     string
-	URLs           string
+
 	ProxyEnabled   bool
 	ProxyType      int // 0 http, 1 socks5
 	ProxyHost      string
 	ProxyPort      float64
+	ProxyPortText  string
+	ProxyPortError string
+	ProxyAuth      bool
 	ProxyUser      string
 	ProxyPass      string
-	Shortcuts      []shortcutSetting
-	AutoUpdate     bool
-	WritingReview  bool
-	Dirty          bool
+
+	Shortcuts []shortcutSetting
+	Conflict  shortcutConflict
+	Notice    shortcutNotice
+	Shake     map[string]uint64
+
+	AutoUpdate    bool
+	WritingReview bool
+
+	// SavedAt is when a change was last written, for the "已生效" mark.
+	SavedAt time.Time
 }
 
 // shortcutSetting is one row of the settings page's shortcut list.
@@ -51,11 +77,73 @@ type shortcutSetting struct {
 	Accel  string
 }
 
+// shortcutConflict is a combination just recorded for Action that Other
+// already uses, waiting for the user to swap the two or keep things as
+// they were.
+type shortcutConflict struct {
+	Action string
+	Other  string
+	Accel  string
+}
+
+// shortcutNotice says why a key press was not taken as a shortcut.
+type shortcutNotice struct {
+	Action string
+	Text   string
+	At     time.Time
+}
+
 // pageChoice is a page open in a browser, offered to add to the excluded
 // URLs.
 type pageChoice struct {
 	Label string
 	URL   string
+}
+
+// connTest is the outcome of the settings page's connection test.
+type connTest struct {
+	busy bool
+	done bool
+	ok   bool
+	msg  string
+}
+
+// settingsSection is one item of the settings sidebar. Words are what the
+// sidebar's search looks through: the labels of the section's rows.
+type settingsSection struct {
+	ID    string
+	Title string
+	Note  string
+	Icon  *ui.SVG
+	Words []string
+}
+
+func (a *app) settingsSections() []settingsSection {
+	shortcutWords := []string{"快捷键"}
+	for _, sc := range shortcutSettings {
+		shortcutWords = append(shortcutWords, sc.Label)
+	}
+	list := []settingsSection{
+		{"provider", "AI 服务商", "翻译用哪家的模型，以及它的 API Key。", lineIconSparkle,
+			[]string{"服务商", "API Key", "模型", "测试连接", "DeepSeek", "MiniMax", "GLM", "Kimi"}},
+		{"display", "显示", "翻译卡片先给你看什么。", lineIconCard,
+			[]string{"翻译卡片", "阅读模式", "分析模式"}},
+		{"shortcuts", "快捷键", "在任何应用里都能用的全局快捷键。", lineIconKeyboard, shortcutWords},
+		{"monitor", "划词", "在别的应用里选中文字时，TransReader 怎么接手。", lineIconCursor,
+			[]string{"划词监控", "选中文字后", "检测间隔", "应用范围", "应用", "网址", "排除"}},
+		{"cli", "命令行与 Skill", "在终端和 Agent 里用 TransReader。", lineIconTerminal,
+			[]string{"记录写作纠错", "命令行工具", "Skill"}},
+	}
+	if hasPermissions {
+		list = append(list, settingsSection{"permissions", "权限", "划词和截图翻译需要的系统权限。", lineIconShield,
+			[]string{"权限", "辅助功能", "屏幕录制"}})
+	}
+	return append(list,
+		settingsSection{"proxy", "网络代理", "连不上服务商时，经代理访问。", lineIconGlobe,
+			[]string{"使用代理", "代理类型", "地址", "端口", "用户名", "密码", "HTTP", "SOCKS5"}},
+		settingsSection{"about", "关于", "版本与更新。", lineIconInfo,
+			[]string{"版本", "自动检查更新", "检查更新", "发布页"}},
+	)
 }
 
 // showSettings brings the settings tab up in the main window.
@@ -88,11 +176,6 @@ func (a *app) formFromConfig() settingsState {
 	if !a.cfg.selectionBarEnabled() {
 		selectAction = 1
 	}
-	appChoices := a.runningAppChoices()
-	appChoice := ""
-	if len(appChoices) > 0 {
-		appChoice = appChoices[0]
-	}
 	shortcuts := make([]shortcutSetting, 0, len(shortcutSettings))
 	for _, sc := range shortcutSettings {
 		shortcuts = append(shortcuts, shortcutSetting{
@@ -101,289 +184,718 @@ func (a *app) formFromConfig() settingsState {
 			Accel:  a.cfg.shortcut(sc.Action),
 		})
 	}
+	portText := ""
+	if a.cfg.ProxyPort > 0 {
+		portText = strconv.Itoa(a.cfg.ProxyPort)
+	}
 	return settingsState{
+		Section:        "provider",
 		Provider:       a.cfg.provider().Name,
 		Providers:      keys,
 		APIKey:         a.cfg.apiKey(),
-		Model:          a.cfg.model(),
+		Model:          a.cfg.CustomModels[a.cfg.providerName()],
 		DisplayMode:    display,
 		Monitor:        a.cfg.MonitorEnabled,
 		MonitorSeconds: interval,
 		AppMode:        appMode,
 		SelectAction:   selectAction,
-		Apps:           strings.Join(a.cfg.IncludedApps, "\n"),
-		ExcludedApps:   strings.Join(a.cfg.ExcludedApps, "\n"),
-		AppChoices:     appChoices,
-		AppChoice:      appChoice,
-		URLs:           strings.Join(a.cfg.ExcludedURLs, "\n"),
+		Apps:           append([]string(nil), a.cfg.IncludedApps...),
+		ExcludedApps:   append([]string(nil), a.cfg.ExcludedApps...),
+		AppChoices:     a.runningAppChoices(),
+		URLs:           append([]string(nil), a.cfg.ExcludedURLs...),
 		ProxyEnabled:   a.cfg.ProxyEnabled,
 		ProxyType:      map[string]int{"http": 0, "socks5": 1}[a.cfg.ProxyType],
 		ProxyHost:      a.cfg.ProxyHost,
 		ProxyPort:      float64(a.cfg.ProxyPort),
+		ProxyPortText:  portText,
+		ProxyAuth:      a.cfg.ProxyUsername != "" || a.cfg.ProxyPassword != "",
 		ProxyUser:      a.cfg.ProxyUsername,
 		ProxyPass:      a.cfg.ProxyPassword,
 		Shortcuts:      shortcuts,
+		Shake:          map[string]uint64{},
 		AutoUpdate:     updaterReady && updater.AutomaticChecks(),
 		WritingReview:  a.cfg.WritingReviewEnabled,
 	}
 }
 
-// settingsView draws the settings tab, inside the main window.
+// commitSettings writes the page's state to the config at once and marks
+// the page as saved.
+func (a *app) commitSettings() {
+	a.applySettings(a.settingsForm)
+	a.settingsForm.SavedAt = time.Now()
+	a.refresh()
+}
+
+// settingsView draws the settings tab: a sidebar of sections on the left,
+// the chosen section on the right.
 func (a *app) settingsView(c *ui.Context, pal palette) {
 	form := &a.settingsForm
+	if form.Section == "" {
+		form.Section = "provider"
+	}
+	if form.Shake == nil {
+		form.Shake = map[string]uint64{}
+	}
+	s := &setCtx{c: c, pal: pal, a: a, form: form}
+	sections := a.settingsSections()
 
-	ui.Scroll(c).Grow(1).Children(func() {
-		ui.Column(c).Padding(12, 10).Gap(22).MaxWidth(900).AlignSelf(ui.Center).FillWidth().
+	// A search that finds nothing in the section shown moves to the first
+	// section where it finds something.
+	if q := strings.TrimSpace(form.Query); q != "" && s.count(sections, form.Section) == 0 {
+		for _, sec := range sections {
+			if s.countWords(sec.Words) > 0 {
+				form.Section = sec.ID
+				break
+			}
+		}
+	}
+
+	ui.Row(c).Grow(1).AlignItems(ui.Stretch).Children(func() {
+		ui.Column(c).Width(212).Gap(8).Padding(12, 10).
+			Background(pal.tertiary).BorderEndWidth(1).BorderColor(pal.border).
 			Children(func() {
-				ui.Column(c).Gap(4).Children(func() {
-					ui.Row(c).AlignItems(ui.Center).Gap(10).Children(func() {
-						ui.Text(c, "设置").FontSize(16).FontWeight(600).TextColor(pal.text)
-						ui.Text(c, "v"+appVersion()).FontSize(11).TextColor(pal.muted)
-						ui.Spacer(c)
-						if updaterReady && mygo.Updater.Enabled() {
-							if ui.Button(c, "检查更新…").Clicked() {
-								updater.CheckForUpdates()
-							}
+				ui.SearchField(c, &form.Query).Placeholder("搜索设置").Label("搜索设置")
+				ui.Sidebar(c, &form.Section, func() {
+					for _, sec := range sections {
+						item := ui.SidebarItem(c, sec.ID, sec.Icon, sec.Title)
+						if strings.TrimSpace(form.Query) == "" {
+							continue
 						}
-					})
-					ui.Text(c, "改动在点「保存」后生效").
-						FontSize(11).TextColor(pal.muted)
-				})
-				// ─── 服务商 ───
-				section(c, pal, "AI 服务商", func() {
-					row(c, pal, "服务商", func() {
-						ui.Select(c, &form.Provider, form.Providers).Width(200)
-					})
-					row(c, pal, "API Key", func() {
-						ui.TextInput(c, &form.APIKey).Placeholder("sk-…").Width(300).Password()
-					})
-					row(c, pal, "模型", func() {
-						ui.TextInput(c, &form.Model).Placeholder("默认模型").Width(300)
-					})
-				})
-
-				// ─── 显示 ───
-				section(c, pal, "显示", func() {
-					row(c, pal, "翻译卡片", func() {
-						ui.Segmented(c, &form.DisplayMode, "阅读模式", "分析模式").Width(220)
-					})
-					ui.Text(c, "阅读模式先显示原句与译文，分析模式先显示语法树。").
-						FontSize(11).TextColor(pal.muted)
-				})
-
-				// ─── 快捷键 ───
-				section(c, pal, "快捷键", func() {
-					ui.Text(c, "点一下组合键再按下新的按键；Esc 取消，Delete 恢复默认。").
-						FontSize(11).TextColor(pal.muted)
-					problems := shortcutProblems(form.Shortcuts)
-					for i := range form.Shortcuts {
-						problem := ""
-						if problems != nil {
-							problem = problems[i]
+						if n := s.countWords(sec.Words); n > 0 {
+							item.Children(func() { ui.Badge(c, strconv.Itoa(n)) })
+						} else {
+							item.Opacity(0.45)
 						}
-						shortcutRow(c, pal, a, &form.Shortcuts[i], problem)
 					}
-				})
-
-				// ─── 划词监控 ───
-				section(c, pal, "划词监控", func() {
-					row(c, pal, "启用", func() {
-						ui.Switch(c, &form.Monitor)
-					})
-					row(c, pal, "选中文字后", func() {
-						ui.Segmented(c, &form.SelectAction, "显示操作条", "直接翻译").Width(220)
-					})
-					row(c, pal, "轮询间隔（秒）", func() {
-						ui.NumberInput(c, &form.MonitorSeconds, 0.1, 5, 0.1).Width(120)
-					})
-					row(c, pal, "应用列表", func() {
-						ui.Segmented(c, &form.AppMode, "包含", "排除").Width(180)
-					})
-					row(c, pal, "运行中的应用", func() {
-						if len(form.AppChoices) == 0 {
-							ui.Text(c, "没有读到运行中的应用").FontSize(11).TextColor(pal.muted)
-							return
-						}
-						ui.Select(c, &form.AppChoice, form.AppChoices).Width(220)
-						if ui.Button(c, "添加应用").Clicked() && form.AppChoice != "" {
-							if form.AppMode == 1 {
-								form.ExcludedApps = appendUniqueLine(form.ExcludedApps, form.AppChoice)
-							} else {
-								form.Apps = appendUniqueLine(form.Apps, form.AppChoice)
-							}
-						}
-					})
-					if form.AppMode == 1 {
-						label(c, pal, "不监控的应用（每行一个，可写名称或 Bundle ID；留空表示不排除）")
-						ui.TextArea(c, &form.ExcludedApps).Height(110).FontSize(12)
-					} else {
-						label(c, pal, "监控的应用（每行一个，可写名称或 Bundle ID；留空表示全部）")
-						ui.TextArea(c, &form.Apps).Height(110).FontSize(12)
-					}
-					label(c, pal, "排除的网址（每行一个，匹配网址中的片段；留空表示不排除）")
-					row(c, pal, "打开的网页", func() {
-						if ui.Button(c, "读取网页").Clicked() {
-							a.loadBrowserPages(form)
-						}
-						if len(form.Pages) == 0 {
-							return
-						}
-						labels := make([]string, len(form.Pages))
-						for i, page := range form.Pages {
-							labels[i] = page.Label
-						}
-						ui.Select(c, &form.PageChoice, labels).Width(360)
-						if ui.Button(c, "添加网页").Clicked() {
-							for _, page := range form.Pages {
-								if page.Label == form.PageChoice {
-									form.URLs = appendUniqueLine(form.URLs, page.URL)
-									break
-								}
-							}
-						}
-					})
-					if form.PageStatus != "" {
-						ui.Text(c, form.PageStatus).FontSize(11).TextColor(pal.muted)
-					}
-					ui.TextArea(c, &form.URLs).Height(90).FontSize(12)
-				})
-
-				// ─── 命令行与 Skill ───
-				section(c, pal, "命令行与 Skill", func() {
-					row(c, pal, "记录写作纠错", func() {
-						ui.Switch(c, &form.WritingReview)
-					})
-					ui.Text(c, "开启后，写作辅助把改对的地方存进历史，Agent 分析语法薄弱点时多一类证据。").
-						FontSize(11).TextColor(pal.muted)
-					a.mu.Lock()
-					busy, msg := a.installBusy, a.installMsg
-					a.mu.Unlock()
-					row(c, pal, "安装", func() {
-						if busy {
-							ui.Spinner(c).Size(14, 14)
-							ui.Text(c, "正在安装…").FontSize(11).TextColor(pal.muted)
-							return
-						}
-						if ui.Button(c, "安装命令行工具与 Skill…").Clicked() {
-							a.askInstallCommandLine()
-						}
-					})
-					if msg != "" {
-						ui.Text(c, msg).FontSize(11).TextColor(pal.muted).Selectable()
-					}
-					row(c, pal, "Skill 更新", func() {
-						if busy {
-							return
-						}
-						if ui.Button(c, "检查更新").Clicked() {
-							a.checkSkillUpdates()
-						}
-						if ui.Button(c, "更新 Skill").Clicked() {
-							a.updateSkillNow()
-						}
-					})
-					ui.Text(c, "在终端运行 transreader --help 查看翻译、查词、历史与练习命令。").
-						FontSize(11).TextColor(pal.muted)
-				})
-
-				// ─── 权限 ───
-				if hasPermissions {
-					section(c, pal, "权限", func() {
-						permissionRow(c, pal, a, "辅助功能（划词、写作辅助）", desktop.Accessibility)
-						permissionRow(c, pal, a, "屏幕录制（截图翻译）", desktop.ScreenRecording)
-					})
-				}
-
-				// ─── 网络代理 ───
-				section(c, pal, "网络代理", func() {
-					row(c, pal, "启用", func() { ui.Switch(c, &form.ProxyEnabled) })
-					row(c, pal, "类型", func() {
-						ui.Segmented(c, &form.ProxyType, "HTTP", "SOCKS5").Width(180)
-					})
-					row(c, pal, "主机", func() {
-						ui.TextInput(c, &form.ProxyHost).Width(200)
-					})
-					row(c, pal, "端口", func() {
-						ui.NumberInput(c, &form.ProxyPort, 1, 65535, 1).Width(120)
-					})
-					row(c, pal, "用户名", func() {
-						ui.TextInput(c, &form.ProxyUser).Width(200)
-					})
-					row(c, pal, "密码", func() {
-						ui.TextInput(c, &form.ProxyPass).Width(200).Password()
-					})
-				})
-
-				// ─── 关于与更新 ───
-				section(c, pal, "关于与更新", func() {
-					row(c, pal, "版本", func() {
-						ui.Text(c, "TransReader "+appVersion()).FontSize(12).TextColor(pal.text)
-					})
-					if !updaterReady || !mygo.Updater.Enabled() {
-						ui.Text(c, "当前是开发构建，不检查更新；发布版会从 GitHub Releases 自动更新。").
-							FontSize(11).TextColor(pal.muted)
-						return
-					}
-					row(c, pal, "自动检查", func() {
-						ui.Switch(c, &form.AutoUpdate)
-					})
-					row(c, pal, "状态", func() {
-						ui.Text(c, updateStatus()).FontSize(12).TextColor(pal.muted)
-					})
-					ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-						if ui.Button(c, "检查更新…").Clicked() {
-							updater.CheckForUpdates()
-						}
-						if ui.Button(c, "打开发布页").Clicked() {
-							_ = mygo.Shell.OpenExternal("https://github.com/SongRunqi/transreader-mygo/releases")
-						}
-					})
-					ui.Text(c, "发布版使用 Developer ID 签名并公证；更新包使用独立密钥签名。").
-						FontSize(11).TextColor(pal.muted)
-				})
-
-				// ─── 按钮 ───
-				ui.Row(c).Gap(10).Justify(ui.End).Children(func() {
-					if ui.Button(c, "还原").Clicked() {
-						a.stopRecording()
-						a.settingsForm = a.formFromConfig()
-					}
-					save := ui.PrimaryButton(c, "保存").Disabled(shortcutProblems(form.Shortcuts) != nil)
-					if save.Clicked() {
-						a.applySettings(*form)
-						a.setStatus("设置已保存")
-					}
-				})
+				}).Grow(1).FillWidth().Background(ui.Color{}).Padding(2, 0)
 			})
+
+		ui.Scroll(c.Key("settings-scroll-" + form.Section)).Grow(1).Children(func() {
+			page := ui.Column(c.Key("settings-page-"+form.Section)).
+				Padding(22, 28, 28).Gap(18).MaxWidth(680).FillWidth().AlignSelf(ui.Center)
+			page.Transition(ui.ElementTransition{
+				Duration: 200 * time.Millisecond,
+				Enter:    &ui.Motion{Opacity: 0, Y: 8},
+			})
+			page.Children(func() {
+				for _, sec := range sections {
+					if sec.ID == form.Section {
+						s.header(sec)
+						break
+					}
+				}
+				switch form.Section {
+				case "provider":
+					s.providerPage()
+				case "display":
+					s.displayPage()
+				case "shortcuts":
+					s.shortcutsPage()
+				case "monitor":
+					s.monitorPage()
+				case "cli":
+					s.cliPage()
+				case "permissions":
+					s.permissionsPage()
+				case "proxy":
+					s.proxyPage()
+				case "about":
+					s.aboutPage()
+				}
+			})
+		})
 	})
 }
 
-func section(c *ui.Context, pal palette, title string, body func()) {
-	ui.Column(c).Gap(10).Children(func() {
-		ui.Text(c, title).FontSize(12).FontWeight(600).TextColor(pal.muted)
-		ui.Column(c).Gap(8).Padding(14).Radius(10).
-			Background(pal.tertiary).Border(1, pal.border).
-			Children(body)
+// setCtx carries what every part of the settings page draws with.
+type setCtx struct {
+	c    *ui.Context
+	pal  palette
+	a    *app
+	form *settingsState
+}
+
+// hit reports whether the search matches label.
+func (s *setCtx) hit(label string) bool {
+	q := strings.ToLower(strings.TrimSpace(s.form.Query))
+	return q != "" && strings.Contains(strings.ToLower(label), q)
+}
+
+func (s *setCtx) countWords(words []string) int {
+	n := 0
+	for _, w := range words {
+		if s.hit(w) {
+			n++
+		}
+	}
+	return n
+}
+
+func (s *setCtx) count(sections []settingsSection, id string) int {
+	for _, sec := range sections {
+		if sec.ID == id {
+			return s.countWords(sec.Words)
+		}
+	}
+	return 0
+}
+
+// header is the section's title, its line of explanation, and the mark
+// that shows for a moment after a change is written.
+func (s *setCtx) header(sec settingsSection) {
+	c, pal := s.c, s.pal
+	ui.Row(c).AlignItems(ui.Start).Gap(12).Children(func() {
+		ui.Column(c).Grow(1).Gap(4).Children(func() {
+			ui.Text(c, sec.Title).FontSize(20).FontWeight(600).TextColor(pal.text)
+			ui.Text(c, sec.Note).FontSize(12).TextColor(pal.muted)
+		})
+		s.savedMark()
 	})
 }
 
-func row(c *ui.Context, pal palette, label string, control func()) {
-	ui.Row(c).AlignItems(ui.Center).Gap(12).Children(func() {
-		ui.Text(c, label).FontSize(12).TextColor(pal.text).Width(110)
-		control()
+const savedMarkFor = 1600 * time.Millisecond
+
+func (s *setCtx) savedMark() {
+	c, pal := s.c, s.pal
+	at := s.form.SavedAt
+	if at.IsZero() {
+		return
+	}
+	since := time.Since(at)
+	if since < 0 || since >= savedMarkFor {
+		return
+	}
+	c.After(savedMarkFor - since)
+	mark := ui.Row(c.Key(at.UnixNano())).AlignItems(ui.Center).Gap(4).Padding(3, 9).Radius(999).
+		Background(pal.roleV.Alpha(0.12))
+	mark.Transition(ui.ElementTransition{
+		Duration: 200 * time.Millisecond,
+		Enter:    &ui.Motion{Opacity: 0, Y: -4, Scale: 0.92},
+		Exit:     &ui.Motion{Opacity: 0},
+	})
+	mark.Children(func() {
+		ui.Icon(c, lineIconCheck).FontSize(12).TextColor(pal.roleV)
+		ui.Text(c, "已生效").FontSize(11.5).FontWeight(500).TextColor(pal.roleV)
 	})
 }
 
-func label(c *ui.Context, pal palette, text string) {
-	ui.Text(c, text).FontSize(12).TextColor(pal.text)
+// ─── AI 服务商 ───
+
+func (s *setCtx) providerPage() {
+	c, a, form := s.c, s.a, s.form
+	s.card(func() {
+		s.row("服务商", "", func() {
+			if ui.Select(c, &form.Provider, form.Providers).Width(200).Changed() {
+				id := providerID(form.Provider)
+				form.APIKey = a.cfg.APIKeys[id]
+				form.Model = a.cfg.CustomModels[id]
+				form.ShowKey = false
+				a.mu.Lock()
+				a.settingsTest = connTest{}
+				a.mu.Unlock()
+				a.commitSettings()
+			}
+		})
+		s.row("API Key", "只存在这台电脑的配置文件里。", func() {
+			in := ui.TextInput(c, &form.APIKey).Placeholder("sk-…").Width(230).Label("API Key")
+			if !form.ShowKey {
+				in.Password()
+			}
+			if in.Changed() {
+				a.mu.Lock()
+				a.settingsTest = connTest{}
+				a.mu.Unlock()
+			}
+			if in.FocusLeft() || in.Submitted() {
+				a.commitSettings()
+			}
+			icon, tip := lineIconEye, "显示 API Key"
+			if form.ShowKey {
+				icon, tip = lineIconEyeOff, "隐藏 API Key"
+			}
+			if s.iconButton(icon, tip) {
+				form.ShowKey = !form.ShowKey
+			}
+		})
+		model := providers[providerID(form.Provider)].Model
+		s.row("模型", "留空就用服务商推荐的模型。", func() {
+			in := ui.TextInput(c, &form.Model).Placeholder("默认 " + model).Width(230).Label("模型")
+			if in.FocusLeft() || in.Submitted() {
+				form.Model = strings.TrimSpace(form.Model)
+				a.commitSettings()
+			}
+		})
+		s.row("测试连接", "用现在的服务商、Key 和代理发一次请求。", func() {
+			s.connTestControl()
+		})
+	})
 }
 
-func permissionRow(c *ui.Context, pal palette, a *app, title string, p desktop.Permission) {
+// connTestControl is the test button and what the last test found.
+func (s *setCtx) connTestControl() {
+	c, pal, a := s.c, s.pal, s.a
+	a.mu.Lock()
+	t := a.settingsTest
+	a.mu.Unlock()
+	switch {
+	case t.busy:
+		ui.Spinner(c).Size(14, 14)
+		ui.Text(c, "正在连接…").FontSize(12).TextColor(pal.muted)
+	case t.done && t.ok:
+		s.status(lineIconCheck, "连接正常", pal.roleV)
+	case t.done:
+		s.status(lineIconX, t.msg, pal.orange)
+	}
+	if ui.Button(c, "测试").Disabled(t.busy).Clicked() {
+		a.commitSettings()
+		a.testConnection()
+	}
+}
+
+func (s *setCtx) status(icon *ui.SVG, text string, color ui.Color) {
+	c := s.c
+	row := ui.Row(c.Key(text)).AlignItems(ui.Center).Gap(4).Shrink(1).MaxWidth(240)
+	row.Transition(ui.ElementTransition{Duration: 200 * time.Millisecond, Enter: &ui.Motion{Opacity: 0, X: 6}})
+	row.Children(func() {
+		ui.Icon(c, icon).FontSize(12).TextColor(color)
+		ui.Text(c, text).FontSize(12).TextColor(color).Lines(1, 2)
+	})
+}
+
+// testConnection sends one short request with the saved settings, in the
+// background.
+func (a *app) testConnection() {
+	a.mu.Lock()
+	if a.settingsTest.busy {
+		a.mu.Unlock()
+		return
+	}
+	a.settingsTest = connTest{busy: true}
+	cfg := *a.cfg
+	cfg.APIKeys = map[string]string{cfg.providerName(): a.cfg.apiKey()}
+	cfg.CustomModels = map[string]string{}
+	if m, ok := a.cfg.CustomModels[cfg.providerName()]; ok {
+		cfg.CustomModels[cfg.providerName()] = m
+	}
+	a.mu.Unlock()
+	a.refresh()
+
+	go func() {
+		result := runConnectionTest(&cfg)
+		a.mu.Lock()
+		a.settingsTest = result
+		a.mu.Unlock()
+		a.refresh()
+	}()
+}
+
+func runConnectionTest(cfg *Config) connTest {
+	if strings.TrimSpace(cfg.apiKey()) == "" {
+		return connTest{done: true, msg: "还没填 API Key"}
+	}
+	client, err := newChatClient(cfg)
+	if err != nil {
+		return connTest{done: true, msg: err.Error()}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	answered := false
+	err = client.stream(ctx, cfg, "Reply with OK.", "ping", 0, func(string) {
+		answered = true
+		cancel()
+	})
+	switch {
+	case answered || err == nil:
+		return connTest{done: true, ok: true}
+	case errors.Is(err, context.DeadlineExceeded):
+		return connTest{done: true, msg: "20 秒内没有回应"}
+	default:
+		return connTest{done: true, msg: truncate(err.Error(), 120)}
+	}
+}
+
+func providerID(name string) string {
+	for id, p := range providers {
+		if p.Name == name {
+			return id
+		}
+	}
+	return "deepseek"
+}
+
+// ─── 显示 ───
+
+func (s *setCtx) displayPage() {
+	c, pal, a, form := s.c, s.pal, s.a, s.form
+	s.card(func() {
+		s.row("翻译卡片", "打开卡片时先看到的内容。", func() {
+			if pillSegmented(c, pal, &form.DisplayMode, 220, "阅读模式", "分析模式").Changed() {
+				a.commitSettings()
+			}
+		})
+		ui.Box(c).Padding(4, 14, 14).Children(func() { displayPreview(c, pal, form.DisplayMode) })
+	})
+}
+
+// displayPreview is a small card in the mode chosen, which fades into the
+// other when the mode changes.
+func displayPreview(c *ui.Context, pal palette, mode int) {
+	frame := ui.Box(c).Height(92).Radius(8).Background(pal.bg).Border(1, pal.border).Clip()
+	frame.Children(func() {
+		body := ui.Column(c.Key(mode)).Absolute().Fill().Padding(12, 14).Gap(8)
+		body.Transition(ui.ElementTransition{
+			Duration: 240 * time.Millisecond,
+			Enter:    &ui.Motion{Opacity: 0, Y: 4},
+			Exit:     &ui.Motion{Opacity: 0, Y: -4},
+		})
+		body.Children(func() {
+			if mode == 0 {
+				ui.Text(c, "The study shows that sleep helps memory.").FontSize(13).TextColor(pal.text)
+				ui.Text(c, "研究表明，睡眠有助于记忆。").FontSize(12.5).TextColor(pal.muted)
+				return
+			}
+			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+				chip(c, "The study", "主", pal.roleS)
+				chip(c, "shows", "谓", pal.roleV)
+				chip(c, "that sleep helps memory", "宾从", pal.roleO)
+			})
+			ui.Text(c, "一般现在时 · 主谓宾，that 引导宾语从句").FontSize(11.5).TextColor(pal.muted)
+		})
+	})
+}
+
+func chip(c *ui.Context, text, role string, color ui.Color) {
+	ui.Column(c).Gap(2).AlignItems(ui.Center).Children(func() {
+		ui.Text(c, text).FontSize(12).TextColor(color).Padding(2, 6).Radius(5).Background(color.Alpha(0.12))
+		ui.Text(c, role).FontSize(10).TextColor(color)
+	})
+}
+
+// ─── 快捷键 ───
+
+func (s *setCtx) shortcutsPage() {
+	c, pal := s.c, s.pal
+	s.card(func() {
+		for i := range s.form.Shortcuts {
+			s.shortcutRow(i)
+		}
+	})
+	ui.Text(c, "点一下组合键，再按下新的；Esc 取消，Delete 恢复默认。").
+		FontSize(11.5).TextColor(pal.muted).PaddingStart(4)
+}
+
+// ─── 划词 ───
+
+func (s *setCtx) monitorPage() {
+	c, pal, a, form := s.c, s.pal, s.a, s.form
+	s.card(func() {
+		s.row("划词监控", "在别的应用里选中英文时自动接手。", func() {
+			if ui.Switch(c, &form.Monitor).Label("划词监控").Changed() {
+				a.commitSettings()
+			}
+		})
+	})
+	s.reveal("monitor-options", form.Monitor, func() {
+		s.card(func() {
+			s.row("选中文字后", "", func() {
+				if pillSegmented(c, pal, &form.SelectAction, 220, "显示操作条", "直接翻译").Changed() {
+					a.commitSettings()
+				}
+			})
+			s.row("检测间隔", "越短越灵敏，也更费电。", func() {
+				if ui.Slider(c, &form.MonitorSeconds, 0.1, 5).Width(170).Label("检测间隔").Changed() {
+					form.MonitorSeconds = float64(int(form.MonitorSeconds*10+0.5)) / 10
+					if int(form.MonitorSeconds*1000+0.5) != a.cfg.MonitorInterval {
+						a.commitSettings()
+					}
+				}
+				ui.Text(c, fmt.Sprintf("%.1f 秒", form.MonitorSeconds)).FontSize(12).
+					FontFeatures("tnum").TextColor(pal.text).Width(46).TextAlign(ui.End)
+			})
+		})
+		s.card(func() {
+			s.row("应用范围", "", func() {
+				if pillSegmented(c, pal, &form.AppMode, 240, "只在这些应用", "除了这些应用").Changed() {
+					form.AppPicker = false
+					a.commitSettings()
+				}
+			})
+			s.appList()
+		})
+		s.group("排除的网址")
+		s.card(func() { s.urlList() })
+	})
+}
+
+// appList is the list of apps the monitor watches or skips, with a picker
+// of the running apps.
+func (s *setCtx) appList() {
+	c, pal, a, form := s.c, s.pal, s.a, s.form
+	mode := form.AppMode
+	list := form.appList(mode)
+	empty := "列表为空时，所有应用都能划词。"
+	if mode == 1 {
+		empty = "列表为空时，不排除任何应用。"
+	}
+	ui.Column(c).Padding(4, 8, 8).Gap(2).Children(func() {
+		if len(*list) == 0 {
+			ui.Text(c, empty).FontSize(12).TextColor(pal.muted).Padding(6)
+		}
+		removeAt := -1
+		for i, name := range *list {
+			if s.listRow(name, func() { appAvatar(c, pal, name) }, "移除 "+name) {
+				removeAt = i
+			}
+		}
+		if removeAt >= 0 {
+			name := (*list)[removeAt]
+			*list = append((*list)[:removeAt:removeAt], (*list)[removeAt+1:]...)
+			a.commitSettings()
+			c.ToastAction("已移除「"+name+"」", "撤销", func() {
+				l := a.settingsForm.appList(mode)
+				*l = insertUnique(*l, removeAt, name)
+				a.commitSettings()
+			})
+		}
+		add := s.addButton("添加应用…")
+		if add.Clicked() {
+			form.AppQuery = ""
+			form.AppChoices = a.runningAppChoices()
+			form.AppPicker = true
+		}
+		ui.Popover(c, add, &form.AppPicker, func() { s.appPicker(list) })
+	})
+}
+
+func (f *settingsState) appList(mode int) *[]string {
+	if mode == 1 {
+		return &f.ExcludedApps
+	}
+	return &f.Apps
+}
+
+// appPicker lists the running apps not yet in the list, and offers what
+// was typed when it names none of them.
+func (s *setCtx) appPicker(list *[]string) {
+	c, pal, a, form := s.c, s.pal, s.a, s.form
+	ui.Column(c).Width(260).Gap(6).Padding(6).Children(func() {
+		ui.SearchField(c, &form.AppQuery).Placeholder("搜索或输入应用名").Label("搜索应用").AutoFocus()
+		q := strings.TrimSpace(form.AppQuery)
+		ui.Scroll(c).MaxHeight(240).Children(func() {
+			ui.Column(c).Gap(1).Children(func() {
+				shown, exact := 0, false
+				for _, name := range form.AppChoices {
+					if hasItem(*list, name) {
+						continue
+					}
+					if q != "" && !strings.Contains(strings.ToLower(name), strings.ToLower(q)) {
+						continue
+					}
+					if strings.EqualFold(name, q) {
+						exact = true
+					}
+					shown++
+					if s.pickRow(name, func() { appAvatar(c, pal, name) }, "") {
+						*list = append(*list, name)
+						form.AppPicker = false
+						a.commitSettings()
+					}
+				}
+				if q != "" && !exact && !hasItem(*list, q) {
+					plus := func() { ui.Icon(c, lineIconPlus).FontSize(13).TextColor(pal.primary) }
+					if s.pickRow("添加「"+q+"」", plus, "可以写应用名称或 Bundle ID") {
+						*list = append(*list, q)
+						form.AppPicker = false
+						a.commitSettings()
+					}
+					shown++
+				}
+				if shown == 0 {
+					msg := "没有读到运行中的应用，可以直接输入名称"
+					if len(form.AppChoices) > 0 {
+						msg = "运行中的应用都在列表里了"
+					}
+					ui.Text(c, msg).FontSize(12).TextColor(pal.muted).Padding(8)
+				}
+			})
+		})
+	})
+}
+
+// urlList is the list of URL fragments the monitor skips, with a field to
+// add one and a picker of the pages open in browsers.
+func (s *setCtx) urlList() {
+	c, pal, a, form := s.c, s.pal, s.a, s.form
+	ui.Column(c).Padding(8).Gap(2).Children(func() {
+		if len(form.URLs) == 0 {
+			ui.Text(c, "在这些网址里不划词，比如在线文档或网银。").FontSize(12).TextColor(pal.muted).Padding(6)
+		}
+		removeAt := -1
+		for i, u := range form.URLs {
+			icon := func() { ui.Icon(c, lineIconGlobe).FontSize(13).TextColor(pal.muted) }
+			if s.listRow(u, icon, "移除 "+u) {
+				removeAt = i
+			}
+		}
+		if removeAt >= 0 {
+			u := form.URLs[removeAt]
+			form.URLs = append(form.URLs[:removeAt:removeAt], form.URLs[removeAt+1:]...)
+			a.commitSettings()
+			c.ToastAction("已移除「"+u+"」", "撤销", func() {
+				a.settingsForm.URLs = insertUnique(a.settingsForm.URLs, removeAt, u)
+				a.commitSettings()
+			})
+		}
+		ui.Row(c).Gap(8).AlignItems(ui.Center).Padding(6, 6, 2).Children(func() {
+			in := ui.TextInput(c, &form.URLDraft).Placeholder("输入网址或其中一段，回车添加").
+				Grow(1).Label("添加网址").Invalid(form.URLError != "")
+			if in.Changed() {
+				form.URLError = ""
+			}
+			if in.Submitted() {
+				if frag, err := urlFragment(form.URLDraft); err != nil {
+					form.URLError = err.Error()
+				} else if hasItem(form.URLs, frag) {
+					form.URLError = "已经在列表里了"
+				} else {
+					form.URLs = append(form.URLs, frag)
+					form.URLDraft, form.URLError = "", ""
+					a.commitSettings()
+				}
+			}
+			pages := ui.Button(c, "从打开的网页…")
+			if pages.Clicked() {
+				a.loadBrowserPages(form)
+				form.PagePicker = true
+			}
+			ui.Popover(c, pages, &form.PagePicker, func() { s.pagePicker() })
+		})
+		if form.URLError != "" {
+			msg := ui.Text(c.Key("url-error-"+form.URLError), form.URLError).FontSize(11.5).
+				TextColor(pal.orange).PaddingStart(8)
+			msg.Transition(ui.ElementTransition{Duration: 200 * time.Millisecond, Enter: &ui.Motion{Opacity: 0, Y: -3}})
+		}
+	})
+}
+
+func (s *setCtx) pagePicker() {
+	c, pal, a, form := s.c, s.pal, s.a, s.form
+	ui.Column(c).Width(340).Gap(4).Padding(6).Children(func() {
+		if form.PageStatus != "" {
+			ui.Text(c, form.PageStatus).FontSize(11.5).TextColor(pal.muted).Padding(4, 6)
+		}
+		ui.Scroll(c).MaxHeight(260).Children(func() {
+			ui.Column(c).Gap(1).Children(func() {
+				for _, page := range form.Pages {
+					frag, err := urlFragment(page.URL)
+					if err != nil || hasItem(form.URLs, frag) {
+						continue
+					}
+					icon := func() { ui.Icon(c, lineIconGlobe).FontSize(13).TextColor(pal.muted) }
+					if s.pickRow(page.Label, icon, frag) {
+						form.URLs = append(form.URLs, frag)
+						form.PagePicker = false
+						a.commitSettings()
+					}
+				}
+			})
+		})
+	})
+}
+
+// urlFragment cleans a URL typed or picked for the exclusion list: the
+// scheme and a final slash go, as the monitor matches a part of the URL.
+func urlFragment(s string) (string, error) {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return "", errors.New("先输入网址")
+	}
+	if strings.ContainsAny(s, " \t") {
+		return "", errors.New("网址里不能有空格")
+	}
+	lower := strings.ToLower(s)
+	for _, scheme := range []string{"https://", "http://"} {
+		if strings.HasPrefix(lower, scheme) {
+			s = s[len(scheme):]
+			break
+		}
+	}
+	s = strings.TrimRight(s, "/")
+	if s == "" {
+		return "", errors.New("先输入网址")
+	}
+	return s, nil
+}
+
+// ─── 命令行与 Skill ───
+
+func (s *setCtx) cliPage() {
+	c, pal, a, form := s.c, s.pal, s.a, s.form
+	a.mu.Lock()
+	busy, msg := a.installBusy, a.installMsg
+	a.mu.Unlock()
+	s.card(func() {
+		s.row("命令行工具", "安装 transreader 命令和 Agent 用的 Skill。", func() {
+			if busy {
+				ui.Spinner(c).Size(14, 14)
+				ui.Text(c, "正在安装…").FontSize(12).TextColor(pal.muted)
+				return
+			}
+			if ui.Button(c, "安装…").Clicked() {
+				a.askInstallCommandLine()
+			}
+		})
+		if msg != "" {
+			ui.Text(c, msg).FontSize(11.5).TextColor(pal.muted).Selectable().Padding(0, 14, 12)
+		}
+		s.row("Skill", "Agent 用来查词、翻译和练习的说明。", func() {
+			if busy {
+				return
+			}
+			if ui.Button(c, "检查更新").Clicked() {
+				a.checkSkillUpdates()
+			}
+			if ui.Button(c, "更新").Clicked() {
+				a.updateSkillNow()
+			}
+		})
+	})
+	s.card(func() {
+		s.row("记录写作纠错", "写作辅助把改对的地方存进历史，Agent 分析语法弱点时多一类证据。", func() {
+			if ui.Switch(c, &form.WritingReview).Label("记录写作纠错").Changed() {
+				a.commitSettings()
+			}
+		})
+	})
+	ui.Row(c).Gap(6).AlignItems(ui.Center).PaddingStart(4).Children(func() {
+		ui.Text(c, "在终端运行").FontSize(11.5).TextColor(pal.muted)
+		ui.Text(c, "transreader --help").FontSize(11.5).Font(fontMono).TextColor(pal.text).
+			Padding(1, 6).Radius(4).Background(pal.secondaryBtn).Selectable()
+		ui.Text(c, "查看全部命令").FontSize(11.5).TextColor(pal.muted)
+	})
+}
+
+const fontMono = `ui-monospace, "SF Mono", Menlo, Consolas, monospace`
+
+// ─── 权限 ───
+
+func (s *setCtx) permissionsPage() {
+	s.card(func() {
+		s.permissionRow("辅助功能", "划词和写作辅助要读选中的文字。", desktop.Accessibility)
+		s.permissionRow("屏幕录制", "截图翻译要读屏幕上的文字。", desktop.ScreenRecording)
+	})
+}
+
+func (s *setCtx) permissionRow(title, desc string, p desktop.Permission) {
+	c, pal, a := s.c, s.pal, s.a
 	granted := a.desktop != nil && a.desktop.Trusted(p)
-	ui.Row(c).AlignItems(ui.Center).Gap(12).Children(func() {
-		ui.Text(c, title).FontSize(12).TextColor(pal.text).Grow(1)
+	s.row(title, desc, func() {
 		if granted {
-			ui.Text(c, "已授权").FontSize(12).TextColor(pal.roleV)
+			ui.Row(c).AlignItems(ui.Center).Gap(5).Padding(3, 9).Radius(999).
+				Background(pal.roleV.Alpha(0.12)).Children(func() {
+				ui.Box(c).Size(6, 6).Radius(3).Background(pal.roleV)
+				ui.Text(c, "已授权").FontSize(11.5).FontWeight(500).TextColor(pal.roleV)
+			})
 			return
 		}
 		if ui.Button(c, "去授权").Clicked() && a.desktop != nil {
@@ -392,22 +904,165 @@ func permissionRow(c *ui.Context, pal palette, a *app, title string, p desktop.P
 	})
 }
 
-// applySettings writes the form back into the config.
-func (a *app) applySettings(form settingsState) {
-	if shortcutProblems(form.Shortcuts) != nil {
-		go a.setStatus("快捷键有误，未保存")
-		return
-	}
+// ─── 网络代理 ───
 
-	for id, p := range providers {
-		if p.Name == form.Provider {
-			a.cfg.Provider = id
-			break
+func (s *setCtx) proxyPage() {
+	c, pal, a, form := s.c, s.pal, s.a, s.form
+	s.card(func() {
+		s.row("使用代理", "", func() {
+			if ui.Switch(c, &form.ProxyEnabled).Label("使用代理").Changed() {
+				a.commitSettings()
+			}
+		})
+	})
+	s.reveal("proxy-options", form.ProxyEnabled, func() {
+		s.card(func() {
+			s.row("代理类型", "", func() {
+				if pillSegmented(c, pal, &form.ProxyType, 180, "HTTP", "SOCKS5").Changed() {
+					a.commitSettings()
+				}
+			})
+			s.row("地址", "可以直接粘贴完整的代理网址。", func() {
+				in := ui.TextInput(c, &form.ProxyHost).Placeholder("127.0.0.1").Width(170).Label("代理地址")
+				if in.Changed() && strings.Contains(form.ProxyHost, "://") {
+					if form.fillProxyURL(form.ProxyHost) {
+						a.commitSettings()
+					}
+				}
+				if in.FocusLeft() || in.Submitted() {
+					form.ProxyHost = strings.TrimSpace(form.ProxyHost)
+					a.commitSettings()
+				}
+				ui.Text(c, ":").FontSize(13).TextColor(pal.muted)
+				port := ui.TextInput(c, &form.ProxyPortText).Placeholder("7890").Width(70).Label("端口").
+					Invalid(form.ProxyPortError != "")
+				if port.Changed() {
+					form.ProxyPortError = ""
+				}
+				if port.FocusLeft() || port.Submitted() {
+					if n, err := proxyPort(form.ProxyPortText); err != nil {
+						form.ProxyPortError = err.Error()
+					} else {
+						form.ProxyPort = float64(n)
+						a.commitSettings()
+					}
+				}
+			})
+			if form.ProxyPortError != "" {
+				ui.Text(c, form.ProxyPortError).FontSize(11.5).TextColor(pal.orange).Padding(0, 14, 10)
+			}
+			s.row("需要认证", "代理要求用户名和密码时打开。", func() {
+				if ui.Switch(c, &form.ProxyAuth).Label("需要认证").Changed() && !form.ProxyAuth {
+					form.ProxyUser, form.ProxyPass = "", ""
+					a.commitSettings()
+				}
+			})
+			s.reveal("proxy-auth", form.ProxyAuth, func() {
+				s.row("用户名", "", func() {
+					in := ui.TextInput(c, &form.ProxyUser).Width(200).Label("代理用户名")
+					if in.FocusLeft() || in.Submitted() {
+						a.commitSettings()
+					}
+				})
+				s.row("密码", "", func() {
+					in := ui.TextInput(c, &form.ProxyPass).Width(200).Password().Label("代理密码")
+					if in.FocusLeft() || in.Submitted() {
+						a.commitSettings()
+					}
+				})
+			})
+			s.row("测试连接", "经这个代理连一次服务商。", func() { s.connTestControl() })
+		})
+	})
+}
+
+// fillProxyURL splits a pasted proxy URL, as socks5://user:pass@host:1080,
+// into the page's fields. It reports whether it could.
+func (f *settingsState) fillProxyURL(raw string) bool {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Hostname() == "" {
+		return false
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "http", "https":
+		f.ProxyType = 0
+	case "socks5", "socks5h", "socks":
+		f.ProxyType = 1
+	default:
+		return false
+	}
+	f.ProxyHost = u.Hostname()
+	if p := u.Port(); p != "" {
+		if n, err := proxyPort(p); err == nil {
+			f.ProxyPort, f.ProxyPortText, f.ProxyPortError = float64(n), p, ""
 		}
 	}
+	if u.User != nil {
+		f.ProxyAuth = true
+		f.ProxyUser = u.User.Username()
+		f.ProxyPass, _ = u.User.Password()
+	}
+	return true
+}
+
+func proxyPort(s string) (int, error) {
+	n, err := strconv.Atoi(strings.TrimSpace(s))
+	if err != nil || n < 1 || n > 65535 {
+		return 0, errors.New("端口是 1 到 65535 之间的数字")
+	}
+	return n, nil
+}
+
+// ─── 关于 ───
+
+func (s *setCtx) aboutPage() {
+	c, pal, a, form := s.c, s.pal, s.a, s.form
+	ready := updaterReady && mygo.Updater.Enabled()
+	s.card(func() {
+		s.row("版本", "", func() {
+			ui.Text(c, "TransReader "+appVersion()).FontSize(12.5).TextColor(pal.text).Selectable()
+		})
+		if !ready {
+			ui.Text(c, "当前是开发构建，不检查更新；发布版会从 GitHub Releases 自动更新。").
+				FontSize(11.5).TextColor(pal.muted).Padding(0, 14, 12)
+			return
+		}
+		s.row("自动检查更新", updateStatus(), func() {
+			if ui.Switch(c, &form.AutoUpdate).Label("自动检查更新").Changed() {
+				a.commitSettings()
+			}
+		})
+		s.row("检查更新", "", func() {
+			ui.Link(c, "打开发布页", "https://github.com/SongRunqi/transreader-mygo/releases").FontSize(12)
+			if ui.Button(c, "检查更新…").Clicked() {
+				updater.CheckForUpdates()
+			}
+		})
+	})
+	if ready {
+		ui.Text(c, "发布版经过签名与公证；更新包使用独立密钥签名。").
+			FontSize(11.5).TextColor(pal.muted).PaddingStart(4)
+	}
+}
+
+// ─── 写回配置 ───
+
+// applySettings writes the form back into the config, and redoes what
+// depends on the parts that changed.
+func (a *app) applySettings(form settingsState) {
+	oldProxy, _ := a.cfg.proxyURL()
+	oldProvider, oldKey, oldModel := a.cfg.providerName(), a.cfg.apiKey(), a.cfg.model()
+	oldShortcuts := map[string]string{}
+	for _, sc := range shortcutSettings {
+		oldShortcuts[sc.Action] = a.cfg.shortcut(sc.Action)
+	}
+
+	a.cfg.Provider = providerID(form.Provider)
 	a.cfg.APIKeys[a.cfg.providerName()] = strings.TrimSpace(form.APIKey)
-	if strings.TrimSpace(form.Model) != "" {
-		a.cfg.CustomModels[a.cfg.providerName()] = strings.TrimSpace(form.Model)
+	if m := strings.TrimSpace(form.Model); m != "" {
+		a.cfg.CustomModels[a.cfg.providerName()] = m
+	} else {
+		delete(a.cfg.CustomModels, a.cfg.providerName())
 	}
 	if form.DisplayMode == 1 {
 		a.cfg.DisplayMode = "analyze"
@@ -415,10 +1070,12 @@ func (a *app) applySettings(form settingsState) {
 		a.cfg.DisplayMode = "read"
 	}
 	a.cfg.MonitorEnabled = form.Monitor
-	a.cfg.MonitorInterval = int(form.MonitorSeconds * 1000)
+	a.cfg.MonitorInterval = int(form.MonitorSeconds*1000 + 0.5)
 	if form.SelectAction == 1 {
+		if a.cfg.SelectionAction != "auto" {
+			a.hideFloatBar()
+		}
 		a.cfg.SelectionAction = "auto"
-		a.hideFloatBar()
 	} else {
 		a.cfg.SelectionAction = "bar"
 	}
@@ -427,21 +1084,27 @@ func (a *app) applySettings(form settingsState) {
 	} else {
 		a.cfg.AppFilterMode = "include"
 	}
-	a.cfg.IncludedApps = splitLines(form.Apps)
-	a.cfg.ExcludedApps = splitLines(form.ExcludedApps)
-	a.cfg.ExcludedURLs = splitLines(form.URLs)
+	a.cfg.IncludedApps = cleanList(form.Apps)
+	a.cfg.ExcludedApps = cleanList(form.ExcludedApps)
+	a.cfg.ExcludedURLs = cleanList(form.URLs)
 	a.cfg.ProxyEnabled = form.ProxyEnabled
 	if form.ProxyType == 1 {
 		a.cfg.ProxyType = "socks5"
 	} else {
 		a.cfg.ProxyType = "http"
 	}
-	a.cfg.ProxyHost = form.ProxyHost
+	a.cfg.ProxyHost = strings.TrimSpace(form.ProxyHost)
 	a.cfg.ProxyPort = int(form.ProxyPort)
 	a.cfg.ProxyUsername = form.ProxyUser
 	a.cfg.ProxyPassword = form.ProxyPass
 	a.cfg.WritingReviewEnabled = form.WritingReview
-	for _, sc := range form.Shortcuts {
+	// A shortcut that is not valid, or clashes with another, keeps what the
+	// config had; the rest are written.
+	problems := shortcutProblems(form.Shortcuts)
+	for i, sc := range form.Shortcuts {
+		if problems != nil && problems[i] != "" {
+			continue
+		}
 		accel := strings.TrimSpace(sc.Accel)
 		if accel == "" || strings.EqualFold(accel, defaultShortcuts[sc.Action]) {
 			delete(a.cfg.Shortcuts, sc.Action)
@@ -454,13 +1117,26 @@ func (a *app) applySettings(form settingsState) {
 		go a.setStatus("保存失败：" + err.Error())
 		return
 	}
-	a.stopRecording()
-	if failed := rebindShortcuts(a); len(failed) > 0 {
-		go a.setStatus("设置已保存，但这些快捷键被占用：" + strings.Join(failed, "、"))
+	shortcutsChanged := false
+	for _, sc := range shortcutSettings {
+		if a.cfg.shortcut(sc.Action) != oldShortcuts[sc.Action] {
+			shortcutsChanged = true
+		}
+	}
+	if a.recording != "" {
+		a.stopRecording()
+	} else if shortcutsChanged {
+		if failed := rebindShortcuts(a); len(failed) > 0 {
+			go a.setStatus("这些快捷键被别的应用占用：" + strings.Join(failed, "、"))
+		}
 	}
 	// The proxy and the provider may have changed: rebuild the client.
-	if client, err := newChatClient(a.cfg); err == nil {
-		a.client = client
+	newProxy, _ := a.cfg.proxyURL()
+	if newProxy != oldProxy || a.cfg.providerName() != oldProvider ||
+		a.cfg.apiKey() != oldKey || a.cfg.model() != oldModel || a.client == nil {
+		if client, err := newChatClient(a.cfg); err == nil {
+			a.client = client
+		}
 	}
 	go a.applyMonitorState()
 	if updaterReady && mygo.Updater.Enabled() {
@@ -497,247 +1173,6 @@ func updateStatus() string {
 	return "尚未检查"
 }
 
-// shortcutProblems returns what is wrong with each row's shortcut, nil when
-// all of them are valid and distinct.
-func shortcutProblems(list []shortcutSetting) []string {
-	problems := make([]string, len(list))
-	seen := map[string]int{}
-	any := false
-	for i, sc := range list {
-		acc, ok := accelerator(strings.TrimSpace(sc.Accel))
-		if !ok {
-			problems[i] = "无法识别，例如 " + shortcutMods + "+t"
-			any = true
-			continue
-		}
-		if j, ok := seen[acc]; ok {
-			problems[i] = "与「" + list[j].Label + "」冲突"
-			problems[j] = "与「" + list[i].Label + "」冲突"
-			any = true
-			continue
-		}
-		seen[acc] = i
-	}
-	if !any {
-		return nil
-	}
-	return problems
-}
-
-// shortcutRow draws one shortcut: a box that records a new combination when
-// clicked, and a button that puts the built-in one back.
-func shortcutRow(c *ui.Context, pal palette, a *app, sc *shortcutSetting, problem string) {
-	recording := a.recording == sc.Action
-	ui.Row(c).AlignItems(ui.Center).Gap(10).Children(func() {
-		ui.Text(c, sc.Label).FontSize(12).TextColor(pal.text).Width(110)
-		box := ui.Box(c).Height(28).Width(190).Center().Radius(6).
-			Border(1, pal.border).Background(pal.bg).Cursor(ui.CursorPointer)
-		if recording {
-			box.Border(1, pal.primary).Background(pal.primary.Alpha(0.08))
-		} else if box.Hovered() {
-			box.Background(pal.tertiary)
-		}
-		box.Role(ui.RoleButton).Label(sc.Label + " 快捷键").
-			Tooltip("点击后按下新的组合键")
-		box.Children(func() {
-			text := shortcutDisplay(sc.Accel)
-			color := pal.text
-			if recording {
-				text = "按下组合键…"
-				color = pal.primary
-			}
-			ui.Text(c, text).FontSize(12).TextColor(color)
-		})
-		if box.Clicked() {
-			a.startRecording(sc.Action)
-		}
-		box.HandleInput(func(ev ui.InputEvent) bool {
-			if ev.Kind != ui.InputKeyDown || a.recording != sc.Action {
-				return false
-			}
-			if ev.Repeat {
-				return true
-			}
-			if ev.Mods == 0 && ev.Key == ui.KeyEscape {
-				a.stopRecording()
-				return true
-			}
-			if ev.Mods == 0 && (ev.Key == ui.KeyDelete || ev.Key == ui.KeyBackspace) {
-				sc.Accel = defaultShortcuts[sc.Action]
-				a.stopRecording()
-				return true
-			}
-			if accel, ok := shortcutFromEvent(ev); ok {
-				sc.Accel = accel
-				a.stopRecording()
-			}
-			return true
-		})
-		if recording {
-			if a.focusRecorder {
-				box.Focus()
-				a.focusRecorder = false
-			} else if box.FocusLeft() {
-				a.stopRecording()
-			}
-		}
-		if ui.Button(c, "默认").Clicked() {
-			a.stopRecording()
-			sc.Accel = defaultShortcuts[sc.Action]
-		}
-	})
-	if problem != "" {
-		ui.Text(c, problem).FontSize(11).TextColor(pal.orange).PaddingStart(120)
-	}
-}
-
-// startRecording listens for the next key combination. The global shortcuts
-// go unbound meanwhile, so that pressing an old one records it rather than
-// running its action.
-func (a *app) startRecording(action string) {
-	if a.recording == action {
-		return
-	}
-	a.recording = action
-	a.focusRecorder = true
-	if a.win != nil {
-		mygo.GlobalShortcut.UnregisterAll()
-	}
-	a.refresh()
-}
-
-// stopRecording binds the saved shortcuts again and redraws the page.
-func (a *app) stopRecording() {
-	if a.recording == "" {
-		return
-	}
-	a.recording = ""
-	a.focusRecorder = false
-	rebindShortcuts(a)
-	a.refresh()
-}
-
-// shortcutFromEvent turns a key press into the config's spelling, as
-// "option+cmd+t". A modifier on its own, or a key without one, is no
-// shortcut: it would take that key from every app.
-func shortcutFromEvent(ev ui.InputEvent) (string, bool) {
-	key, ok := keyToken(ev.Key)
-	if !ok {
-		key, ok = keyToken(ev.PhysicalKey)
-	}
-	if !ok {
-		return "", false
-	}
-	var mods []string
-	if ev.Mods&ui.Ctrl != 0 {
-		mods = append(mods, "ctrl")
-	}
-	if ev.Mods&ui.Alt != 0 {
-		mods = append(mods, "option")
-	}
-	if ev.Mods&ui.Shift != 0 {
-		mods = append(mods, "shift")
-	}
-	if ev.Mods&ui.Super != 0 {
-		mods = append(mods, "cmd")
-	}
-	if len(mods) == 0 && !isFunctionKey(key) {
-		return "", false
-	}
-	return strings.Join(append(mods, key), "+"), true
-}
-
-// keyToken names a key the way the config spells it.
-func keyToken(k ui.Key) (string, bool) {
-	switch {
-	case k >= ui.KeyA && k <= ui.KeyZ:
-		return string(rune('a' + (k - ui.KeyA))), true
-	case k >= ui.Key0 && k <= ui.Key9:
-		return string(rune('0' + (k - ui.Key0))), true
-	case k >= ui.KeyF1 && k <= ui.KeyF12:
-		return fmt.Sprintf("f%d", int(k-ui.KeyF1)+1), true
-	}
-	switch k {
-	case ui.KeySpace:
-		return "space", true
-	case ui.KeyEnter:
-		return "enter", true
-	case ui.KeyTab:
-		return "tab", true
-	case ui.KeyBackspace:
-		return "backspace", true
-	case ui.KeyDelete:
-		return "delete", true
-	case ui.KeyInsert:
-		return "insert", true
-	case ui.KeyHome:
-		return "home", true
-	case ui.KeyEnd:
-		return "end", true
-	case ui.KeyPageUp:
-		return "pageup", true
-	case ui.KeyPageDown:
-		return "pagedown", true
-	case ui.KeyUp:
-		return "up", true
-	case ui.KeyDown:
-		return "down", true
-	case ui.KeyLeft:
-		return "left", true
-	case ui.KeyRight:
-		return "right", true
-	case ui.KeyMinus:
-		return "-", true
-	case ui.KeyEqual:
-		return "=", true
-	case ui.KeyComma:
-		return ",", true
-	case ui.KeyPeriod:
-		return ".", true
-	case ui.KeySlash:
-		return "/", true
-	case ui.KeySemicolon:
-		return ";", true
-	case ui.KeyQuote:
-		return "'", true
-	case ui.KeyBracketLeft:
-		return "[", true
-	case ui.KeyBracketRight:
-		return "]", true
-	case ui.KeyBackslash:
-		return "\\", true
-	case ui.KeyBackquote:
-		return "`", true
-	}
-	return "", false
-}
-
-func isFunctionKey(key string) bool {
-	return len(key) >= 2 && key[0] == 'f'
-}
-
-// shortcutDisplay writes a shortcut the way the system does: with the
-// symbols macOS shows, as "⌥⌘T", or the names Windows writes, as
-// "Ctrl+Alt+T" (shortcutSymbols).
-func shortcutDisplay(accel string) string {
-	accel = strings.TrimSpace(accel)
-	if accel == "" {
-		return "未设置"
-	}
-	parts := strings.Split(accel, "+")
-	key := parts[len(parts)-1]
-	if len([]rune(key)) == 1 {
-		key = strings.ToUpper(key)
-	}
-	var out []string
-	for _, p := range parts[:len(parts)-1] {
-		if sym, ok := shortcutSymbols[strings.ToLower(strings.TrimSpace(p))]; ok {
-			out = append(out, sym)
-		}
-	}
-	return strings.Join(append(out, key), shortcutSeparator)
-}
-
 // runningAppChoices lists the apps the settings page offers to add, without
 // this one.
 func (a *app) runningAppChoices() []string {
@@ -765,7 +1200,6 @@ func (a *app) runningAppChoices() []string {
 // offer them for the URL exclusion list.
 func (a *app) loadBrowserPages(form *settingsState) {
 	form.Pages = nil
-	form.PageChoice = ""
 	if a.desktop == nil {
 		form.PageStatus = "当前构建没有桌面模块，无法读取网页"
 		return
@@ -780,33 +1214,46 @@ func (a *app) loadBrowserPages(form *settingsState) {
 		if page.Title != "" {
 			label += " · " + page.Title
 		}
-		form.Pages = append(form.Pages, pageChoice{Label: label + " — " + page.URL, URL: page.URL})
+		form.Pages = append(form.Pages, pageChoice{Label: label, URL: page.URL})
 	}
 	if len(form.Pages) == 0 {
 		form.PageStatus = noPagesHint
 		return
 	}
-	form.PageChoice = form.Pages[0].Label
-	form.PageStatus = fmt.Sprintf("读到 %d 个网页", len(form.Pages))
+	form.PageStatus = ""
 }
 
-// appendUniqueLine adds a line to a textarea's text unless it is already
-// there.
-func appendUniqueLine(text, line string) string {
-	line = strings.TrimSpace(line)
-	if line == "" {
-		return text
-	}
-	for _, have := range splitLines(text) {
-		if have == line {
-			return text
+// cleanList trims a list's entries and drops the empty ones and repeats.
+func cleanList(list []string) []string {
+	var out []string
+	for _, s := range list {
+		if s = strings.TrimSpace(s); s != "" && !hasItem(out, s) {
+			out = append(out, s)
 		}
 	}
-	text = strings.TrimRight(text, "\n")
-	if text == "" {
-		return line
+	return out
+}
+
+func hasItem(list []string, s string) bool {
+	for _, have := range list {
+		if have == s {
+			return true
+		}
 	}
-	return text + "\n" + line
+	return false
+}
+
+// insertUnique puts s back at i, as an undo does, unless it is there.
+func insertUnique(list []string, i int, s string) []string {
+	if hasItem(list, s) {
+		return list
+	}
+	if i < 0 || i > len(list) {
+		i = len(list)
+	}
+	out := append([]string(nil), list[:i]...)
+	out = append(out, s)
+	return append(out, list[i:]...)
 }
 
 func splitLines(s string) []string {
