@@ -1,0 +1,160 @@
+package main
+
+import (
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+
+	"transreader-go/modules/desktop"
+)
+
+// barMonitor is a monitor in bar mode over a fake app with text selected.
+func barMonitor(text string) (*app, *monitor) {
+	a := newApp(loadConfig())
+	a.cfg.ClipboardTranslateEnabled = false
+	a.cfg.SelectionAction = "bar"
+	a.cfg.AppFilterMode = "include"
+	a.cfg.IncludedApps = nil
+	a.cfg.ExcludedURLs = nil
+	sys := &fakeDesktop{
+		app:  desktop.App{PID: 7, Name: "Safari"},
+		text: desktop.Text{Value: text, Role: "AXWebArea"},
+	}
+	m := newMonitor(a, sys)
+	m.lastApp = "Safari" // the first poll after a switch only records the app
+	return a, m
+}
+
+// TestBarOffersSelection checks that a selection made with the pointer brings
+// the bar up with the text, and translates nothing by itself.
+func TestBarOffersSelection(t *testing.T) {
+	a, m := barMonitor("The study shows that attention works.")
+	m.gestureAt = time.Now()
+
+	m.poll()
+
+	sel := a.currentBar()
+	if sel == nil || sel.Text != "The study shows that attention works." || sel.App != "Safari" || sel.PID != 7 {
+		t.Fatalf("bar = %+v", sel)
+	}
+	if len(a.items) != 0 {
+		t.Errorf("items = %d, want nothing translated before the reader asks", len(a.items))
+	}
+}
+
+// TestBarNeedsAGesture keeps text that was selected all along from bringing
+// the bar up: only a selection just made does.
+func TestBarNeedsAGesture(t *testing.T) {
+	a, m := barMonitor("The study shows that attention works.")
+	m.gestureAt = time.Now().Add(-5 * time.Second)
+
+	m.poll()
+
+	if sel := a.currentBar(); sel != nil {
+		t.Fatalf("bar = %+v, want none without a gesture", sel)
+	}
+}
+
+// TestBarFollowsTheMonitorRules keeps the bar to where the monitor works: an
+// excluded app, or text that is not English, brings nothing up.
+func TestBarFollowsTheMonitorRules(t *testing.T) {
+	a, m := barMonitor("The study shows that attention works.")
+	a.cfg.AppFilterMode = "exclude"
+	a.cfg.ExcludedApps = []string{"Safari"}
+	m.gestureAt = time.Now()
+	m.poll()
+	if sel := a.currentBar(); sel != nil {
+		t.Errorf("bar in an excluded app: %+v", sel)
+	}
+
+	a, m = barMonitor("这是一段中文，不是英文")
+	m.gestureAt = time.Now()
+	m.poll()
+	if sel := a.currentBar(); sel != nil {
+		t.Errorf("bar for Chinese text: %+v", sel)
+	}
+}
+
+// TestBarReselectSameText brings the bar back for the same text selected
+// again, and not for the same selection seen on the next poll.
+func TestBarReselectSameText(t *testing.T) {
+	a, m := barMonitor("attention works")
+	m.gestureAt = time.Now()
+	m.poll()
+	if a.currentBar() == nil {
+		t.Fatal("no bar")
+	}
+	a.hideFloatBar()
+
+	m.poll() // the same selection, no new gesture
+	if sel := a.currentBar(); sel != nil {
+		t.Fatalf("bar came back without a new gesture: %+v", sel)
+	}
+
+	time.Sleep(2 * time.Millisecond)
+	m.gestureAt = time.Now()
+	m.poll()
+	if a.currentBar() == nil {
+		t.Fatal("selecting the same text again brought no bar")
+	}
+}
+
+// TestBarLeavesWithTheApp takes the bar away when another app comes in front.
+func TestBarLeavesWithTheApp(t *testing.T) {
+	a, m := barMonitor("attention works")
+	m.gestureAt = time.Now()
+	m.poll()
+	if a.currentBar() == nil {
+		t.Fatal("no bar")
+	}
+	a.tickFloatBar(7)
+	if a.currentBar() == nil {
+		t.Fatal("the bar left while its app was still in front")
+	}
+	a.tickFloatBar(99)
+	if a.currentBar() != nil {
+		t.Fatal("the bar stayed after another app came in front")
+	}
+}
+
+// TestFloatBarButtons checks what the bar offers: 查词 for a short phrase
+// only, and copying puts the text on the clipboard and closes the bar.
+func TestFloatBarButtons(t *testing.T) {
+	a := newApp(loadConfig())
+	a.offerSelection(barSelection{Text: "attention works", App: "Safari", PID: 7})
+	tt := ui.NewTester(a.floatBarView, 360, barHeight)
+	for _, want := range []string{"翻译", "查词", "朗读", "复制"} {
+		if !tt.HasText(want) {
+			t.Errorf("bar lacks %q: %q", want, tt.Texts())
+		}
+	}
+	if err := tt.Click("复制"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if got := tt.Clipboard(); got != "attention works" {
+		t.Errorf("clipboard = %q", got)
+	}
+	if a.currentBar() != nil {
+		t.Error("the bar stayed after copying")
+	}
+
+	a.offerSelection(barSelection{Text: "presence", App: "Safari", PID: 7})
+	tt.Frame()
+	if tt.HasText("查词") {
+		t.Errorf("查词 offered beside 翻译 for one word: %q", tt.Texts())
+	}
+	a.offerSelection(barSelection{Text: "The study shows that attention works.", App: "Safari", PID: 7})
+	tt.Frame()
+	if tt.HasText("查词") {
+		t.Errorf("查词 offered for a sentence: %q", tt.Texts())
+	}
+	if err := tt.Click("关闭"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if a.currentBar() != nil {
+		t.Error("the close mark left the bar")
+	}
+}

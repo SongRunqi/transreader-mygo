@@ -13,7 +13,8 @@ import (
 )
 
 // monitor watches the text a user selects in other apps, and hands it to the
-// app: a single word is looked up, a sentence translated.
+// app: the selection bar shows beside it, or — when the settings say to
+// translate at once — a single word is looked up, a sentence translated.
 //
 // It polls rather than listening for events, as the Python version did: the
 // accessibility API has no notification for "the selection changed" that is
@@ -27,6 +28,7 @@ type monitor struct {
 	lastApp       string
 	lastURL       string
 	fired         string // the text handed over last; an unchanged selection stays put
+	firedAt       time.Time
 	wasDown       bool
 	downAt        time.Time
 	lastUp        time.Time
@@ -37,6 +39,11 @@ type monitor struct {
 	lastSeenAt    string
 	lastDecision  string
 	lastLogged    string
+	// upAt is where the pointer let the last selection gesture go, which is
+	// where the selection bar shows.
+	upAt      mygo.Point
+	upKnown   bool
+	downOnBar bool // the button went down over the selection bar
 }
 
 var wordRe = regexp.MustCompile(`^[a-zA-Z][a-zA-Z'-]{0,38}$`)
@@ -127,18 +134,32 @@ func (m *monitor) watchMouse() {
 
 	switch {
 	case down && !wasDown:
+		onBar := false
+		if m.app != nil {
+			onBar = m.app.barPressed()
+		}
 		m.mu.Lock()
 		m.downAt = now
+		m.downOnBar = onBar
 		m.mu.Unlock()
 	case !down && wasDown:
 		m.mu.Lock()
 		held := now.Sub(m.downAt)
 		rapid := !m.lastUp.IsZero() && now.Sub(m.lastUp) < 500*time.Millisecond
 		m.lastUp = now
+		onBar := m.downOnBar
 		m.mu.Unlock()
-		if held >= 300*time.Millisecond || rapid {
+		// A click on the bar is the reader answering it, not a new
+		// selection, however soon it follows the one that brought it up.
+		if !onBar && (held >= 300*time.Millisecond || rapid) {
+			var at mygo.Point
+			known := false
+			if m.app != nil {
+				at, known = m.app.cursorPoint()
+			}
 			m.mu.Lock()
 			m.gestureAt = now
+			m.upAt, m.upKnown = at, known
 			m.mu.Unlock()
 		}
 	}
@@ -172,6 +193,10 @@ func (m *monitor) poll() {
 	if err != nil {
 		return
 	}
+	if m.app != nil {
+		m.app.tickFloatBar(app.PID)
+	}
+	barMode := cfg.selectionBarEnabled()
 	if !m.monitored(app) {
 		reason := "前台应用不在监控列表"
 		if cfg.appsExcluded() {
@@ -206,6 +231,8 @@ func (m *monitor) poll() {
 	// sent at any other time would replace what they have on the clipboard.
 	m.mu.Lock()
 	fresh := time.Since(m.gestureAt) < 800*time.Millisecond
+	gestureAt, firedAt := m.gestureAt, m.firedAt
+	upAt, upKnown := m.upAt, m.upKnown
 	m.mu.Unlock()
 
 	// Clipboard mode: translate what the user copies, in any app.
@@ -221,6 +248,14 @@ func (m *monitor) poll() {
 			m.app.enqueue(strings.TrimSpace(clip), "paste")
 			return
 		}
+	}
+
+	// The bar answers a selection the reader just made with the pointer. Text
+	// that was selected all along — seen again after switching back to the
+	// app, say — brings nothing up.
+	if barMode && time.Since(gestureAt) > barGestureWindow {
+		m.note(app.Name, "", "等待新的选中手势")
+		return
 	}
 
 	target, err := m.desktop.FocusedTarget(app.PID)
@@ -241,7 +276,13 @@ func (m *monitor) poll() {
 		m.note(app.Name, text, "太短")
 		return
 	}
-	if text == fired || m.latestIs(text) {
+	if barMode {
+		// The same text selected again by a new gesture is a new ask.
+		if text == fired && !gestureAt.After(firedAt) {
+			m.note(app.Name, text, "同一段文字，已处理过")
+			return
+		}
+	} else if text == fired || m.latestIs(text) {
 		m.note(app.Name, text, "同一段文字，已处理过")
 		return
 	}
@@ -277,7 +318,17 @@ func (m *monitor) poll() {
 
 	m.mu.Lock()
 	m.fired = text
+	m.firedAt = time.Now()
 	m.mu.Unlock()
+
+	if barMode {
+		m.note(app.Name, text, "已触发")
+		m.app.offerSelection(barSelection{
+			Text: text, App: app.Name, PID: app.PID, URL: url,
+			At: upAt, HasPoint: upKnown,
+		})
+		return
+	}
 
 	m.note(app.Name, text, "已触发")
 	if wordRe.MatchString(text) {

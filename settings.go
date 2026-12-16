@@ -23,6 +23,7 @@ type settingsState struct {
 	Monitor        bool
 	MonitorSeconds float64
 	AppMode        int // 0 include, 1 exclude
+	SelectAction   int // 0 the selection bar, 1 translate at once
 	Apps           string
 	ExcludedApps   string
 	AppChoices     []string
@@ -83,6 +84,10 @@ func (a *app) formFromConfig() settingsState {
 	if a.cfg.appsExcluded() {
 		appMode = 1
 	}
+	selectAction := 0
+	if !a.cfg.selectionBarEnabled() {
+		selectAction = 1
+	}
 	appChoices := a.runningAppChoices()
 	appChoice := ""
 	if len(appChoices) > 0 {
@@ -105,6 +110,7 @@ func (a *app) formFromConfig() settingsState {
 		Monitor:        a.cfg.MonitorEnabled,
 		MonitorSeconds: interval,
 		AppMode:        appMode,
+		SelectAction:   selectAction,
 		Apps:           strings.Join(a.cfg.IncludedApps, "\n"),
 		ExcludedApps:   strings.Join(a.cfg.ExcludedApps, "\n"),
 		AppChoices:     appChoices,
@@ -183,6 +189,9 @@ func (a *app) settingsView(c *ui.Context, pal palette) {
 				section(c, pal, "划词监控", func() {
 					row(c, pal, "启用", func() {
 						ui.Switch(c, &form.Monitor)
+					})
+					row(c, pal, "选中文字后", func() {
+						ui.Segmented(c, &form.SelectAction, "显示操作条", "直接翻译").Width(220)
 					})
 					row(c, pal, "轮询间隔（秒）", func() {
 						ui.NumberInput(c, &form.MonitorSeconds, 0.1, 5, 0.1).Width(120)
@@ -405,6 +414,12 @@ func (a *app) applySettings(form settingsState) {
 	}
 	a.cfg.MonitorEnabled = form.Monitor
 	a.cfg.MonitorInterval = int(form.MonitorSeconds * 1000)
+	if form.SelectAction == 1 {
+		a.cfg.SelectionAction = "auto"
+		a.hideFloatBar()
+	} else {
+		a.cfg.SelectionAction = "bar"
+	}
 	if form.AppMode == 1 {
 		a.cfg.AppFilterMode = "exclude"
 	} else {
