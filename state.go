@@ -105,6 +105,17 @@ type app struct {
 	// examplesOpen holds the words whose example sentences the reader opened;
 	// they stay folded until asked for.
 	examplesOpen map[string]bool
+
+	// selection is the part of a sentence picked by hand, which the bar beside
+	// it acts on; dismissedSel is text selected in a card whose bar was closed.
+	selection    *phraseSelection
+	dismissedSel dismissedText
+
+	// bar is a selection made in another app, shown in the panel barWin
+	// beside it since barShownAt.
+	bar        *barSelection
+	barShownAt time.Time
+	barWin     *mygo.Window
 }
 
 // longTextPrompt is one selection waiting for a yes on the long-text

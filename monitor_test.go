@@ -212,6 +212,7 @@ func TestLatestIsMatchesNewestResult(t *testing.T) {
 func TestPollSkipsLatestText(t *testing.T) {
 	a := newApp(loadConfig())
 	a.cfg.ClipboardTranslateEnabled = false
+	a.cfg.SelectionAction = "auto"
 	a.items = []*item{{Text: "hello world"}}
 
 	sys := &fakeDesktop{

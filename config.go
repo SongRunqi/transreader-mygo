@@ -73,6 +73,9 @@ type Config struct {
 	IncludedApps    []string `json:"included_apps"`
 	ExcludedApps    []string `json:"excluded_apps"`
 	ExcludedURLs    []string `json:"excluded_urls"`
+	// SelectionAction is what a selection the monitor takes does: "bar"
+	// shows the selection bar beside it, "auto" translates it at once.
+	SelectionAction string `json:"selection_action"`
 
 	// Notification toggles.
 	NotificationsEnabled      bool `json:"notifications_enabled"`
@@ -121,6 +124,7 @@ func loadConfig() *Config {
 		LongTextThreshold: 500,
 		MonitorInterval:   500,
 		AppFilterMode:     "include",
+		SelectionAction:   "bar",
 		VocabFile:         filepath.Join(configDir(), "vocab.canvas"),
 	}
 	data, err := os.ReadFile(configPath())
@@ -135,6 +139,9 @@ func loadConfig() *Config {
 	}
 	if cfg.AppFilterMode != "exclude" {
 		cfg.AppFilterMode = "include"
+	}
+	if cfg.SelectionAction != "auto" {
+		cfg.SelectionAction = "bar"
 	}
 	for k, v := range defaultShortcuts {
 		if _, ok := cfg.Shortcuts[k]; !ok {
@@ -162,6 +169,7 @@ func (c *Config) save() error {
 	raw["included_apps"] = c.IncludedApps
 	raw["excluded_apps"] = c.ExcludedApps
 	raw["excluded_urls"] = c.ExcludedURLs
+	raw["selection_action"] = c.SelectionAction
 	raw["proxy_enabled"] = c.ProxyEnabled
 	raw["proxy_type"] = c.ProxyType
 	raw["proxy_host"] = c.ProxyHost

@@ -68,25 +68,32 @@ func (a *app) sentenceCard(c *ui.Context, pal palette, it *item, part *cardPart,
 		return
 	}
 
-	// A selection in the card asks about itself: the panel under it explains
-	// the part the reader chose.
-	if selected := selectedText(card); selected != "" {
-		a.mu.Lock()
-		current := ""
-		if a.explain != nil && a.explain.Open {
-			current = a.explain.Selected
-		}
-		a.mu.Unlock()
-		if selected != current {
-			a.openExplain(it, s, index, selected)
-		}
+	// Text selected in the card is a pick like dragging across words: the bar
+	// beside the card offers what to do with it. One the reader let go stays
+	// let go while the same text is still selected.
+	selected := selectedText(card)
+	a.mu.Lock()
+	sel := a.selection
+	if selected == "" && a.dismissedSel.sentence == s {
+		a.dismissedSel = dismissedText{}
+	}
+	dismissed := a.dismissedSel.sentence == s && a.dismissedSel.text == selected
+	explaining := a.explain != nil && a.explain.Open && a.explain.Sentence == s && a.explain.Selected == selected
+	a.mu.Unlock()
+	if selected != "" && !dismissed && !explaining && (sel == nil || sel.Text != selected) {
+		a.selectPhrase(it, s, index, -1, -1, selected)
+		sel = a.currentSelection()
+	}
+	if sel != nil && sel.Sentence == s && sel.From < 0 {
+		a.selectionBar(c, pal, card, sel)
 	}
 	a.explainPanel(c, pal, card)
 }
 
 // sentenceEN draws the English sentence word by word: each word lights up
 // under the pointer and looks itself up when clicked, as the page's words did.
-// Dragging across words picks them out, and the panel explains the phrase.
+// Dragging across words picks them out, and a bar beside them offers what to
+// do with the phrase.
 func (a *app) sentenceEN(c *ui.Context, pal palette, it *item, s *Sentence, index int) {
 	tokens := wordTokens(s.EN)
 	boxes := make([]ui.Rect, len(tokens))
@@ -97,6 +104,7 @@ func (a *app) sentenceEN(c *ui.Context, pal palette, it *item, s *Sentence, inde
 	// text at 15pt with 1.75 lines — so that nothing moves when it becomes
 	// clickable: the space between words is the font's, and the lines are the
 	// same distance apart.
+	sel := a.currentSelection()
 	spaceWidth, lineHeight, textHeight := wordMetrics(c)
 	padY := (lineHeight - textHeight) / 2
 	first := true
@@ -122,7 +130,7 @@ func (a *app) sentenceEN(c *ui.Context, pal palette, it *item, s *Sentence, inde
 						px, py, _ := w.PointerPosition()
 						ptrX, ptrY = boxes[i].X+px, boxes[i].Y+py
 					}
-					if a.wordDrag.highlights(i) {
+					if a.wordDrag.highlights(i) || sel.covers(s, i) {
 						w.Background(pal.primary.Alpha(0.18))
 					} else if w.Hovered() {
 						w.Background(pal.primary).TextColor(ui.Hex("#FFFFFF"))
@@ -134,6 +142,11 @@ func (a *app) sentenceEN(c *ui.Context, pal palette, it *item, s *Sentence, inde
 							a.openWordPopup(word, it, index, i, it.SourceApp, it.SourceURL)
 						}
 						a.wordPopup(c, pal, w, word, s.EN, it, index, i)
+					}
+					// The bar hangs from the last word picked, beside the
+					// phrase rather than over the rest of the card.
+					if sel.covers(s, i) && i == sel.To {
+						a.selectionBar(c, pal, w, sel)
 					}
 					continue
 				}
