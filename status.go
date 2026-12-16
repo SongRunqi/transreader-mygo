@@ -23,6 +23,8 @@ type statusReport struct {
 	LastSeenText    string   `json:"last_seen_text"`
 	LastSeenAt      string   `json:"last_seen_at"`
 	LastDecision    string   `json:"last_decision"`
+	SelectionAction string   `json:"selection_action"`
+	BarShowing      bool     `json:"bar_showing"`
 	Items           int      `json:"items"`
 }
 
@@ -35,6 +37,8 @@ func (a *app) statusReport() statusReport {
 		ExcludedApps:    a.cfg.ExcludedApps,
 		ExcludedURLs:    a.cfg.ExcludedURLs,
 		NativeModule:    a.desktop != nil,
+		SelectionAction: a.cfg.SelectionAction,
+		BarShowing:      a.currentBar() != nil,
 	}
 	if a.desktop != nil {
 		report.Accessibility = a.desktop.Trusted(desktop.Accessibility)

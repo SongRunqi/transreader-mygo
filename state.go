@@ -116,6 +116,10 @@ type app struct {
 	bar        *barSelection
 	barShownAt time.Time
 	barWin     *mygo.Window
+	// barHover and barPress are the button of the bar under the pointer and
+	// the one it presses, -1 for none; barCopied shows 已复制.
+	barHover, barPress int
+	barCopied          bool
 }
 
 // longTextPrompt is one selection waiting for a yes on the long-text
