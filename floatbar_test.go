@@ -159,44 +159,81 @@ func TestFloatBarButtons(t *testing.T) {
 	if tt.HasText("查词") || !tt.HasText("翻译") {
 		t.Errorf("a sentence should be translated, not looked up: %q", tt.Texts())
 	}
-	if err := tt.Click("关闭"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-	if a.currentBar() != nil {
-		t.Error("the close mark left the bar")
+	if tt.HasText("关闭") {
+		t.Errorf("the bar has no close mark now: %q", tt.Texts())
 	}
 }
 
-// TestBarLayout keeps the pointer tracking on the buttons the view draws:
-// each slot is a button, the gap and the rule are none, and the close mark
-// is last.
 func TestBarLayout(t *testing.T) {
-	sel := barSelection{Text: "attention works"} // 翻译 查词 朗读 复制 ✕
+	sel := barSelection{Text: "attention works"} // 翻译 查词 朗读 复制
 	slots := barSlots(sel)
-	if len(slots) != 5 {
+	if len(slots) != 4 {
 		t.Fatalf("slots = %+v", slots)
 	}
 	mid := func(s barSlot) int { return s.X + s.W/2 }
 	for i, s := range slots {
+		if s.W != barButtonW {
+			t.Errorf("slot %d is %d wide, not round", i, s.W)
+		}
 		if got := barSlotAt(sel, mid(s), barHeight/2); got != i {
 			t.Errorf("slot %d: hit %d", i, got)
 		}
 	}
-	if got := barSlotAt(sel, slots[3].X+slots[3].W+barRuleW/2, barHeight/2); got != -1 {
-		t.Errorf("the rule hit %d", got)
+	if got := barSlotAt(sel, slots[0].X+slots[0].W+barGap/2, barHeight/2); got != -1 {
+		t.Errorf("the gap hit %d", got)
 	}
 	if got := barSlotAt(sel, mid(slots[0]), 1); got != -1 {
 		t.Errorf("the edge hit %d", got)
 	}
-	if w := barWidth(sel); w != slots[4].X+slots[4].W+barPad {
+	if w := barWidth(sel); w != slots[3].X+slots[3].W+barPad {
 		t.Errorf("width = %d", w)
+	}
+	if one := barWidth(barSelection{Text: "presence"}); one != barPad*2+barButtonW*3+barGap*2 {
+		t.Errorf("a word's bar is %d wide", one)
 	}
 }
 
-// TestBarClearsTheSelection puts the bar over the selection's first line,
-// centred between where it started and ended, and under its last line when
-// it must go below.
+// TestBarHoverFillsWithTheAccent draws the bar with the pointer over its
+// second button, in light and dark, and finds the system accent there and the
+// plain surface on the first.
+func TestBarHoverFillsWithTheAccent(t *testing.T) {
+	for _, dark := range []bool{false, true} {
+		a := newApp(loadConfig())
+		a.offerSelection(barSelection{Text: "attention works", App: "Safari", PID: 7})
+		sel := *a.currentBar()
+		a.mu.Lock()
+		a.barHover = 1
+		a.mu.Unlock()
+		tt := ui.NewTester(a.floatBarView, barWidth(sel), barHeight)
+		tt.SetDark(dark)
+		tt.Frame()
+		col := barColorsFor(dark)
+		img := tt.Image()
+		sx := float32(img.Bounds().Dx()) / float32(barWidth(sel))
+		at := func(x, y int) ui.Color {
+			c := img.RGBAAt(int(float32(x)*sx), int(float32(y)*sx))
+			return ui.RGB(c.R, c.G, c.B)
+		}
+		slots := barSlots(sel)
+		y := barHeight / 2
+		near := func(a, b ui.Color) bool {
+			d := func(x, y uint8) int {
+				if x > y {
+					return int(x - y)
+				}
+				return int(y - x)
+			}
+			return d(a.R, b.R) < 12 && d(a.G, b.G) < 12 && d(a.B, b.B) < 12
+		}
+		if got := at(slots[1].X+4, y); !near(got, col.accent) {
+			t.Errorf("dark=%v: hovered button is %v, not the accent %v", dark, got, col.accent)
+		}
+		if got := at(slots[0].X+4, y); !near(got, col.surface) {
+			t.Errorf("dark=%v: resting button is %v, not the surface %v", dark, got, col.surface)
+		}
+	}
+}
+
 func TestBarClearsTheSelection(t *testing.T) {
 	sel := barSelection{
 		From: mygo.Point{X: 200, Y: 300}, HasFrom: true,

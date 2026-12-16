@@ -65,6 +65,24 @@ var volumeSVG []byte
 //go:embed icons/x-lg.svg
 var xSVG []byte
 
+// The selection bar's icons are thin outlines drawn for it, nearer the
+// system's own than the filled set above.
+//
+//go:embed icons/line-translate.svg
+var lineTranslateSVG []byte
+
+//go:embed icons/line-book.svg
+var lineBookSVG []byte
+
+//go:embed icons/line-speaker.svg
+var lineSpeakerSVG []byte
+
+//go:embed icons/line-copy.svg
+var lineCopySVG []byte
+
+//go:embed icons/line-check.svg
+var lineCheckSVG []byte
+
 var (
 	iconClipboard    = ui.MustParseSVG(clipboardSVG)
 	iconPin          = ui.MustParseSVG(pinSVG)
@@ -85,4 +103,10 @@ var (
 	iconStarFill     = ui.MustParseSVG(starFillSVG)
 	iconVolume       = ui.MustParseSVG(volumeSVG)
 	iconX            = ui.MustParseSVG(xSVG)
+
+	lineIconTranslate = ui.MustParseSVG(lineTranslateSVG)
+	lineIconBook      = ui.MustParseSVG(lineBookSVG)
+	lineIconSpeaker   = ui.MustParseSVG(lineSpeakerSVG)
+	lineIconCopy      = ui.MustParseSVG(lineCopySVG)
+	lineIconCheck     = ui.MustParseSVG(lineCheckSVG)
 )

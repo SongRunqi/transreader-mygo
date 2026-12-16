@@ -40,16 +40,16 @@ const (
 	// barLinger is how long the bar stays while the pointer is away from it.
 	barLinger = 8 * time.Second
 
-	// The bar's layout, in points: buttons of a fixed size, so that their
-	// labels never wrap and the pointer can be placed over them without the
-	// view (see barSlots).
-	barPad       = 5
-	barButtonH   = 32
-	barLabelledW = 72
-	barIconW     = 34
-	barGap       = 2
-	barRuleW     = 13
-	barHeight    = barButtonH + 2*barPad
+	// The bar's layout, in points: a capsule of round icon buttons, all of
+	// one size, so that the pointer can be placed over them without the view
+	// (see barSlots). The look is the one picked on the sample page: thin
+	// icons only, the system accent filling the button under the pointer,
+	// no border but the window's shadow.
+	barPad     = 4
+	barButtonW = 28
+	barGap     = 2
+	barIconPt  = 14
+	barHeight  = barButtonW + 2*barPad
 
 	// barLineHalf is about half a line of text: the pointer that selected
 	// presses in the middle of a line, and the bar clears its top by
@@ -158,18 +158,17 @@ func (a *app) tickFloatBar(front int) {
 // barSlot is where one button of the bar sits, from the bar's left edge.
 type barSlot struct{ X, W int }
 
-// barSlots lays the bar out: its labelled buttons, then the close mark after
-// a rule. The view and the pointer tracking both go by it.
+// barSlots lays the bar out: one round button for each action. The view and
+// the pointer tracking both go by it. The bar has no close mark: a press
+// anywhere else, switching apps or leaving it alone takes it away.
 func barSlots(sel barSelection) []barSlot {
 	n := len(barActionsFor(sel))
-	slots := make([]barSlot, 0, n+1)
+	slots := make([]barSlot, 0, n)
 	x := barPad
 	for i := 0; i < n; i++ {
-		slots = append(slots, barSlot{X: x, W: barLabelledW})
-		x += barLabelledW + barGap
+		slots = append(slots, barSlot{X: x, W: barButtonW})
+		x += barButtonW + barGap
 	}
-	x += barRuleW - barGap
-	slots = append(slots, barSlot{X: x, W: barIconW})
 	return slots
 }
 
@@ -182,7 +181,7 @@ func barWidth(sel barSelection) int {
 
 // barSlotAt is the button under a point of the bar, or -1.
 func barSlotAt(sel barSelection, x, y int) int {
-	if y < barPad || y >= barPad+barButtonH {
+	if y < barPad || y >= barPad+barButtonW {
 		return -1
 	}
 	for i, s := range barSlots(sel) {
@@ -224,7 +223,8 @@ func (a *app) trackBarPointer(down bool) {
 	win.Invalidate()
 }
 
-// barAction is one labelled button of the bar.
+// barAction is one button of the bar: its icon, and the name that its
+// tooltip and the accessibility label give it.
 type barAction struct {
 	label, tip string
 	icon       *ui.SVG
@@ -236,7 +236,7 @@ type barAction struct {
 // or looked up as an entry, anything longer translated.
 func barActionsFor(sel barSelection) []barAction {
 	lookup := barAction{
-		label: "查词", tip: "查词典", icon: iconBook,
+		label: "查词", tip: "查词典", icon: lineIconBook,
 		run: func(a *app, _ *ui.Context, sel barSelection) bool {
 			a.lookUpWord(sel.Text, sel.App, sel.URL)
 			a.showWindow()
@@ -244,7 +244,7 @@ func barActionsFor(sel barSelection) []barAction {
 		},
 	}
 	translate := barAction{
-		label: "翻译", tip: "翻译选中的文字", icon: iconTranslate,
+		label: "翻译", tip: "翻译选中的文字", icon: lineIconTranslate,
 		run: func(a *app, _ *ui.Context, sel barSelection) bool {
 			a.translateOffered(sel)
 			return false
@@ -261,14 +261,14 @@ func barActionsFor(sel barSelection) []barAction {
 	}
 	actions = append(actions,
 		barAction{
-			label: "朗读", tip: "朗读选中的文字", icon: iconVolume,
+			label: "朗读", tip: "朗读选中的文字", icon: lineIconSpeaker,
 			run: func(a *app, _ *ui.Context, sel barSelection) bool {
 				a.pronounce(wordResult{Word: sel.Text})
 				return true
 			},
 		},
 		barAction{
-			label: "复制", tip: "复制选中的文字", icon: iconClipboard,
+			label: "复制", tip: "复制选中的文字", icon: lineIconCopy,
 			run: func(a *app, c *ui.Context, sel barSelection) bool {
 				if a.monitor != nil {
 					a.monitor.noteOwnCopy(sel.Text)
@@ -315,80 +315,81 @@ func (a *app) showCopied(sel barSelection) {
 	})
 }
 
-// floatBarView draws the bar: the text's actions, the likeliest one tinted,
-// and the mark that closes it.
+// barColors are the bar's own colors, the system's rather than the app's
+// paper tones: a plain surface, icons in the label color, and the system
+// accent under the pointer.
+type barColors struct{ surface, icon, accent, pressed, onAccent ui.Color }
+
+func barColorsFor(dark bool) barColors {
+	if dark {
+		accent := ui.Hex("#0A84FF")
+		return barColors{
+			surface:  ui.Hex("#2C2C2E"),
+			icon:     ui.Hex("#F5F5F7").Alpha(0.85),
+			accent:   accent,
+			pressed:  accent.Mix(ui.Hex("#000000"), 0.12),
+			onAccent: ui.Hex("#FFFFFF"),
+		}
+	}
+	accent := ui.Hex("#007AFF")
+	return barColors{
+		surface:  ui.Hex("#FFFFFF"),
+		icon:     ui.Hex("#1D1D1F").Alpha(0.85),
+		accent:   accent,
+		pressed:  accent.Mix(ui.Hex("#000000"), 0.12),
+		onAccent: ui.Hex("#FFFFFF"),
+	}
+}
+
+// floatBarView draws the bar: a round icon button for each action, the
+// likeliest first.
 func (a *app) floatBarView(c *ui.Context) {
-	pal := paletteFor(a.dark(c))
+	col := barColorsFor(a.dark(c))
 	a.mu.Lock()
 	sel := a.bar
 	hover, press, copied := a.barHover, a.barPress, a.barCopied
 	a.mu.Unlock()
-	ui.Row(c).Fill().Gap(barGap).Padding(barPad).AlignItems(ui.Center).Background(pal.bg).
+	ui.Row(c).Fill().Gap(barGap).Padding(barPad).AlignItems(ui.Center).Background(col.surface).
 		Children(func() {
 			if sel == nil {
 				return
 			}
-			acts := barActionsFor(*sel)
-			for i, act := range acts {
-				label := act.label
+			for i, act := range barActionsFor(*sel) {
+				icon, name := act.icon, act.label
 				if copied && act.label == "复制" {
-					label = "已复制"
+					icon, name = lineIconCheck, "已复制"
 				}
-				look := barLook{primary: i == 0, hover: hover == i, press: press == i}
-				if floatButton(c, pal, look, act.icon, label, act.tip, barLabelledW) {
+				look := barLook{hover: hover == i, press: press == i}
+				if floatButton(c, col, look, icon, name, act.tip) {
 					if !act.run(a, c, *sel) {
 						a.hideFloatBar()
 					}
 				}
 			}
-			ui.Box(c).Size(1, 16).Margin(0, (barRuleW-1-2*barGap)/2).Shrink(0).Background(pal.border)
-			close := len(acts)
-			if floatButton(c, pal, barLook{hover: hover == close, press: press == close}, iconX, "", "关闭", barIconW) {
-				a.hideFloatBar()
-			}
 		})
 }
 
-// barLook is how one button of the bar is drawn: the likeliest action is
-// tinted, and the pointer over it or pressing it shows.
-type barLook struct{ primary, hover, press bool }
+// barLook is whether the pointer is over one button of the bar, or pressing
+// it.
+type barLook struct{ hover, press bool }
 
-// floatButton is one button of the bar, of a fixed width so that its label
-// stays on one line.
-func floatButton(c *ui.Context, pal palette, look barLook, icon *ui.SVG, label, tip string, width int) bool {
-	el := ui.Row(c).Width(float32(width)).Height(barButtonH).Shrink(0).Gap(5).
-		AlignItems(ui.Center).Justify(ui.Center).Radius(7).Cursor(ui.CursorPointer)
-	fg, iconFg := pal.text, pal.muted
-	bg := ui.Color{}
-	if look.primary {
-		fg, iconFg, bg = pal.primary, pal.primary, pal.accentLight
-	}
-	hover := look.hover || el.Hovered()
-	press := look.press || el.Pressed()
+// floatButton is one round icon button of the bar. The pointer over it fills
+// it with the accent, as a menu highlights its item.
+func floatButton(c *ui.Context, col barColors, look barLook, icon *ui.SVG, name, tip string) bool {
+	el := ui.Row(c).Width(barButtonW).Height(barButtonW).Shrink(0).
+		AlignItems(ui.Center).Justify(ui.Center).Radius(barButtonW / 2).Cursor(ui.CursorPointer)
+	fg := col.icon
 	switch {
-	case press && look.primary:
-		bg = pal.primary.Alpha(0.22)
-	case press:
-		bg = pal.text.Alpha(0.13)
-	case hover && look.primary:
-		bg = pal.primary.Alpha(0.16)
-	case hover:
-		bg = pal.text.Alpha(0.07)
-		iconFg = pal.text
-	}
-	if bg != (ui.Color{}) {
-		el.Background(bg)
+	case look.press || el.Pressed():
+		el.Background(col.pressed)
+		fg = col.onAccent
+	case look.hover || el.Hovered():
+		el.Background(col.accent)
+		fg = col.onAccent
 	}
 	el.Children(func() {
-		ui.Icon(c, icon).FontSize(14).TextColor(iconFg)
-		if label != "" {
-			ui.Text(c, label).FontSize(13).FontWeight(500).TextColor(fg).NoWrap()
-		}
+		ui.Icon(c, icon).FontSize(barIconPt).TextColor(fg)
 	})
-	name := label
-	if name == "" {
-		name = tip
-	}
 	el.Tooltip(tip).Label(name)
 	return el.Clicked()
 }
@@ -433,11 +434,11 @@ func (a *app) placeFloatBar(sel barSelection) {
 				Panel:           true,
 				AlwaysOnTop:     true,
 				Frameless:       true,
-				CornerRadius:    9,
+				CornerRadius:    barHeight / 2,
 				DisableResize:   true,
 				DisableMinimize: true,
 				DisableMaximize: true,
-				BackgroundColor: "light-dark(#FAF9F7, #1C1B19)",
+				BackgroundColor: "light-dark(#FFFFFF, #2C2C2E)",
 				Content:         ui.View(a.floatBarView),
 			})
 			win.OnClose(func(e *mygo.CloseEvent) {
