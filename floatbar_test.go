@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	"transreader-go/modules/desktop"
@@ -156,5 +157,50 @@ func TestFloatBarButtons(t *testing.T) {
 	tt.Frame()
 	if a.currentBar() != nil {
 		t.Error("the close mark left the bar")
+	}
+}
+
+// TestQuickDragIsAGesture counts a fast flick across words as a selection,
+// and a plain click on the same spot as none.
+func TestQuickDragIsAGesture(t *testing.T) {
+	press := func(m *monitor, sys *fakeDesktop, from, to mygo.Point) {
+		at := from
+		m.pointer = func() (mygo.Point, bool) { return at, true }
+		sys.mouseDown = true
+		m.watchMouse()
+		at = to
+		sys.mouseDown = false
+		m.watchMouse() // released at once: well under the 300 ms of a slow drag
+	}
+
+	a, m := barMonitor("The study shows that attention works.")
+	sys := m.desktop.(*fakeDesktop)
+	press(m, sys, mygo.Point{X: 100, Y: 200}, mygo.Point{X: 160, Y: 202})
+	m.poll()
+	sel := a.currentBar()
+	if sel == nil {
+		t.Fatal("no bar after a quick drag")
+	}
+	if !sel.HasPoint || sel.At != (mygo.Point{X: 160, Y: 202}) {
+		t.Errorf("bar at %+v (known %v), want where the drag ended", sel.At, sel.HasPoint)
+	}
+
+	a, m = barMonitor("The study shows that attention works.")
+	sys = m.desktop.(*fakeDesktop)
+	press(m, sys, mygo.Point{X: 100, Y: 200}, mygo.Point{X: 101, Y: 200})
+	m.poll()
+	if sel := a.currentBar(); sel != nil {
+		t.Errorf("bar after a plain click: %+v", sel)
+	}
+}
+
+// TestStatusSaysWhyNoBar names why a selection brought nothing up.
+func TestStatusSaysWhyNoBar(t *testing.T) {
+	a, m := barMonitor("这是一段中文，不是英文")
+	a.monitor = m
+	m.gestureAt = time.Now()
+	m.poll()
+	if r := a.statusReport(); r.LastDecision != "不是英文" || r.SelectionAction != "bar" || r.BarShowing {
+		t.Errorf("status = %q %q %v", r.LastDecision, r.SelectionAction, r.BarShowing)
 	}
 }

@@ -44,6 +44,26 @@ type monitor struct {
 	upAt      mygo.Point
 	upKnown   bool
 	downOnBar bool // the button went down over the selection bar
+	// downPt is where the pointer pressed, to tell a drag from a click.
+	downPt    mygo.Point
+	downKnown bool
+	// pointer reads where the pointer is; nil reads the screen.
+	pointer func() (mygo.Point, bool)
+}
+
+// dragSlop is how far, in points, the pointer has to move between press and
+// release for the press to count as a drag that selects text.
+const dragSlop = 4
+
+// pointerAt reads where the pointer is, when that can be known.
+func (m *monitor) pointerAt() (mygo.Point, bool) {
+	if m.pointer != nil {
+		return m.pointer()
+	}
+	if m.app != nil {
+		return m.app.cursorPoint()
+	}
+	return mygo.Point{}, false
 }
 
 var wordRe = regexp.MustCompile(`^[a-zA-Z][a-zA-Z'-]{0,38}$`)
@@ -138,9 +158,11 @@ func (m *monitor) watchMouse() {
 		if m.app != nil {
 			onBar = m.app.barPressed()
 		}
+		pt, known := m.pointerAt()
 		m.mu.Lock()
 		m.downAt = now
 		m.downOnBar = onBar
+		m.downPt, m.downKnown = pt, known
 		m.mu.Unlock()
 	case !down && wasDown:
 		m.mu.Lock()
@@ -148,15 +170,16 @@ func (m *monitor) watchMouse() {
 		rapid := !m.lastUp.IsZero() && now.Sub(m.lastUp) < 500*time.Millisecond
 		m.lastUp = now
 		onBar := m.downOnBar
+		downPt, downKnown := m.downPt, m.downKnown
 		m.mu.Unlock()
+		at, known := m.pointerAt()
+		// A quick flick across a few words selects them as well as a slow
+		// drag does: what tells it from a plain click is that it moved.
+		moved := downKnown && known &&
+			(absInt(at.X-downPt.X) > dragSlop || absInt(at.Y-downPt.Y) > dragSlop)
 		// A click on the bar is the reader answering it, not a new
 		// selection, however soon it follows the one that brought it up.
-		if !onBar && (held >= 300*time.Millisecond || rapid) {
-			var at mygo.Point
-			known := false
-			if m.app != nil {
-				at, known = m.app.cursorPoint()
-			}
+		if !onBar && (held >= 300*time.Millisecond || rapid || moved) {
 			m.mu.Lock()
 			m.gestureAt = now
 			m.upAt, m.upKnown = at, known
@@ -291,6 +314,7 @@ func (m *monitor) poll() {
 	lower := strings.ToLower(text)
 	for _, prefix := range []string{"http://", "https://", "ftp://", "www."} {
 		if strings.HasPrefix(lower, prefix) {
+			m.note(app.Name, text, "是网址，不翻译")
 			return
 		}
 	}
@@ -302,12 +326,14 @@ func (m *monitor) poll() {
 		}
 	}
 	if float64(letters)/float64(len(text)) <= 0.5 {
+		m.note(app.Name, text, "不是英文")
 		return
 	}
 	url := m.currentURL(app)
 	if url != "" {
 		for _, pattern := range cfg.ExcludedURLs {
 			if pattern != "" && strings.Contains(url, pattern) {
+				m.note(app.Name, text, "网址在排除列表")
 				return
 			}
 		}
@@ -322,7 +348,7 @@ func (m *monitor) poll() {
 	m.mu.Unlock()
 
 	if barMode {
-		m.note(app.Name, text, "已触发")
+		m.note(app.Name, text, "已显示操作条")
 		m.app.offerSelection(barSelection{
 			Text: text, App: app.Name, PID: app.PID, URL: url,
 			At: upAt, HasPoint: upKnown,
@@ -454,4 +480,11 @@ func (a *app) toggleMonitor() {
 	} else {
 		a.setStatus("划词监控已关闭")
 	}
+}
+
+func absInt(n int) int {
+	if n < 0 {
+		return -n
+	}
+	return n
 }
