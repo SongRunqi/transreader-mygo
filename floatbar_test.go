@@ -124,7 +124,8 @@ func TestBarLeavesWithTheApp(t *testing.T) {
 func TestFloatBarButtons(t *testing.T) {
 	a := newApp(loadConfig())
 	a.offerSelection(barSelection{Text: "attention works", App: "Safari", PID: 7})
-	tt := ui.NewTester(a.floatBarView, 360, barHeight)
+	sel := *a.currentBar()
+	tt := ui.NewTester(a.floatBarView, barWidth(sel), barHeight)
 	for _, want := range []string{"翻译", "查词", "朗读", "复制"} {
 		if !tt.HasText(want) {
 			t.Errorf("bar lacks %q: %q", want, tt.Texts())
@@ -137,19 +138,26 @@ func TestFloatBarButtons(t *testing.T) {
 	if got := tt.Clipboard(); got != "attention works" {
 		t.Errorf("clipboard = %q", got)
 	}
+	if !tt.HasText("已复制") {
+		t.Errorf("no 已复制 after copying: %q", tt.Texts())
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for a.currentBar() != nil && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+	}
 	if a.currentBar() != nil {
 		t.Error("the bar stayed after copying")
 	}
 
 	a.offerSelection(barSelection{Text: "presence", App: "Safari", PID: 7})
 	tt.Frame()
-	if tt.HasText("查词") {
-		t.Errorf("查词 offered beside 翻译 for one word: %q", tt.Texts())
+	if !tt.HasText("查词") || tt.HasText("翻译") {
+		t.Errorf("one word should be looked up, not translated: %q", tt.Texts())
 	}
 	a.offerSelection(barSelection{Text: "The study shows that attention works.", App: "Safari", PID: 7})
 	tt.Frame()
-	if tt.HasText("查词") {
-		t.Errorf("查词 offered for a sentence: %q", tt.Texts())
+	if tt.HasText("查词") || !tt.HasText("翻译") {
+		t.Errorf("a sentence should be translated, not looked up: %q", tt.Texts())
 	}
 	if err := tt.Click("关闭"); err != nil {
 		t.Fatal(err)
@@ -157,6 +165,59 @@ func TestFloatBarButtons(t *testing.T) {
 	tt.Frame()
 	if a.currentBar() != nil {
 		t.Error("the close mark left the bar")
+	}
+}
+
+// TestBarLayout keeps the pointer tracking on the buttons the view draws:
+// each slot is a button, the gap and the rule are none, and the close mark
+// is last.
+func TestBarLayout(t *testing.T) {
+	sel := barSelection{Text: "attention works"} // 翻译 查词 朗读 复制 ✕
+	slots := barSlots(sel)
+	if len(slots) != 5 {
+		t.Fatalf("slots = %+v", slots)
+	}
+	mid := func(s barSlot) int { return s.X + s.W/2 }
+	for i, s := range slots {
+		if got := barSlotAt(sel, mid(s), barHeight/2); got != i {
+			t.Errorf("slot %d: hit %d", i, got)
+		}
+	}
+	if got := barSlotAt(sel, slots[3].X+slots[3].W+barRuleW/2, barHeight/2); got != -1 {
+		t.Errorf("the rule hit %d", got)
+	}
+	if got := barSlotAt(sel, mid(slots[0]), 1); got != -1 {
+		t.Errorf("the edge hit %d", got)
+	}
+	if w := barWidth(sel); w != slots[4].X+slots[4].W+barPad {
+		t.Errorf("width = %d", w)
+	}
+}
+
+// TestBarClearsTheSelection puts the bar over the selection's first line,
+// centred between where it started and ended, and under its last line when
+// it must go below.
+func TestBarClearsTheSelection(t *testing.T) {
+	sel := barSelection{
+		From: mygo.Point{X: 200, Y: 300}, HasFrom: true,
+	}
+	at := mygo.Point{X: 400, Y: 360} // dragged down two lines
+	x, y, below := barOrigin(sel, at, 100, barHeight)
+	if x != 250 {
+		t.Errorf("x = %d, want centred at 300", x)
+	}
+	if y+barHeight > 300-barLineHalf {
+		t.Errorf("bottom %d covers the first line (top about %d)", y+barHeight, 300-barLineHalf)
+	}
+	if below < 360+barLineHalf {
+		t.Errorf("below = %d covers the last line", below)
+	}
+
+	// Dragged upwards: the higher point is where it ended.
+	sel.From = mygo.Point{X: 400, Y: 360}
+	_, y2, _ := barOrigin(sel, mygo.Point{X: 200, Y: 300}, 100, barHeight)
+	if y2 != y {
+		t.Errorf("upward drag: y = %d, want %d", y2, y)
 	}
 }
 

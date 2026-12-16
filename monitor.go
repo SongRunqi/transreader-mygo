@@ -147,6 +147,9 @@ func (m *monitor) loop(stop chan struct{}) {
 func (m *monitor) watchMouse() {
 	down := m.desktop.MouseDown()
 	now := time.Now()
+	if m.app != nil {
+		m.app.trackBarPointer(down)
+	}
 	m.mu.Lock()
 	wasDown := m.wasDown
 	m.wasDown = down
@@ -256,6 +259,7 @@ func (m *monitor) poll() {
 	fresh := time.Since(m.gestureAt) < 800*time.Millisecond
 	gestureAt, firedAt := m.gestureAt, m.firedAt
 	upAt, upKnown := m.upAt, m.upKnown
+	downPt, downKnown := m.downPt, m.downKnown
 	m.mu.Unlock()
 
 	// Clipboard mode: translate what the user copies, in any app.
@@ -352,6 +356,7 @@ func (m *monitor) poll() {
 		m.app.offerSelection(barSelection{
 			Text: text, App: app.Name, PID: app.PID, URL: url,
 			At: upAt, HasPoint: upKnown,
+			From: downPt, HasFrom: downKnown && upKnown,
 		})
 		return
 	}

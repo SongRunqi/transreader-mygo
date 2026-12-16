@@ -22,10 +22,13 @@ type barSelection struct {
 	App  string
 	PID  int
 	URL  string
-	// At is where the pointer let the selection go, in screen points; the
-	// bar shows just above it. HasPoint is false when it is not known.
+	// At is where the pointer let the selection go, in screen points, and
+	// From where it pressed to start it; the bar shows above the higher of
+	// the two lines. HasPoint and HasFrom are false when they are not known.
 	At       mygo.Point
 	HasPoint bool
+	From     mygo.Point
+	HasFrom  bool
 }
 
 const (
@@ -37,7 +40,24 @@ const (
 	// barLinger is how long the bar stays while the pointer is away from it.
 	barLinger = 8 * time.Second
 
-	barHeight = 40
+	// The bar's layout, in points: buttons of a fixed size, so that their
+	// labels never wrap and the pointer can be placed over them without the
+	// view (see barSlots).
+	barPad       = 5
+	barButtonH   = 32
+	barLabelledW = 72
+	barIconW     = 34
+	barGap       = 2
+	barRuleW     = 13
+	barHeight    = barButtonH + 2*barPad
+
+	// barLineHalf is about half a line of text: the pointer that selected
+	// presses in the middle of a line, and the bar clears its top by
+	// barClearance.
+	barLineHalf  = 11
+	barClearance = 8
+	// barCopiedFor is how long 已复制 shows before the bar goes.
+	barCopiedFor = 600 * time.Millisecond
 )
 
 // selectionBarEnabled reports whether a selection in another app shows the
@@ -53,6 +73,7 @@ func (a *app) offerSelection(sel barSelection) {
 	a.mu.Lock()
 	a.bar = &sel
 	a.barShownAt = time.Now()
+	a.barHover, a.barPress, a.barCopied = -1, -1, false
 	a.mu.Unlock()
 	a.placeFloatBar(sel)
 }
@@ -134,11 +155,73 @@ func (a *app) tickFloatBar(front int) {
 	}
 }
 
-// barWidth is the width the bar's buttons take: a labelled button is about
-// 54 points, the close mark and its rule 34, and the edges 10.
+// barSlot is where one button of the bar sits, from the bar's left edge.
+type barSlot struct{ X, W int }
+
+// barSlots lays the bar out: its labelled buttons, then the close mark after
+// a rule. The view and the pointer tracking both go by it.
+func barSlots(sel barSelection) []barSlot {
+	n := len(barActionsFor(sel))
+	slots := make([]barSlot, 0, n+1)
+	x := barPad
+	for i := 0; i < n; i++ {
+		slots = append(slots, barSlot{X: x, W: barLabelledW})
+		x += barLabelledW + barGap
+	}
+	x += barRuleW - barGap
+	slots = append(slots, barSlot{X: x, W: barIconW})
+	return slots
+}
+
+// barWidth is the width of the bar for a selection.
 func barWidth(sel barSelection) int {
-	labelled := len(barActionsFor(sel))
-	return labelled*54 + 34 + 10
+	slots := barSlots(sel)
+	last := slots[len(slots)-1]
+	return last.X + last.W + barPad
+}
+
+// barSlotAt is the button under a point of the bar, or -1.
+func barSlotAt(sel barSelection, x, y int) int {
+	if y < barPad || y >= barPad+barButtonH {
+		return -1
+	}
+	for i, s := range barSlots(sel) {
+		if x >= s.X && x < s.X+s.W {
+			return i
+		}
+	}
+	return -1
+}
+
+// trackBarPointer runs with the monitor's mouse watch while the bar shows.
+// The bar is a panel of an app that stays in the background, and the system
+// tells such a panel nothing of the pointer moving over it: the bar keeps
+// its hover and press looks from where the pointer is instead.
+func (a *app) trackBarPointer(down bool) {
+	a.mu.Lock()
+	sel, win := a.bar, a.barWin
+	hover, press := a.barHover, a.barPress
+	a.mu.Unlock()
+	if sel == nil || win == nil || win.IsDestroyed() || !win.IsVisible() {
+		return
+	}
+	p, ok := a.cursorPoint()
+	if !ok {
+		return
+	}
+	b := win.Bounds()
+	over := barSlotAt(*sel, p.X-b.X, p.Y-b.Y)
+	pressed := -1
+	if down {
+		pressed = over
+	}
+	if over == hover && pressed == press {
+		return
+	}
+	a.mu.Lock()
+	a.barHover, a.barPress = over, pressed
+	a.mu.Unlock()
+	win.Invalidate()
 }
 
 // barAction is one labelled button of the bar.
@@ -148,26 +231,33 @@ type barAction struct {
 	run        func(a *app, c *ui.Context, sel barSelection) (keep bool)
 }
 
-// barActionsFor is what the bar offers for a selection. A single word is
-// looked up by 翻译, as the monitor did; 查词 is for a short phrase, which a
-// dictionary may hold and a clause does not.
+// barActionsFor is what the bar offers for a selection, the likeliest first:
+// a word is looked up, a phrase of up to phraseLookupWords words translated
+// or looked up as an entry, anything longer translated.
 func barActionsFor(sel barSelection) []barAction {
-	actions := []barAction{{
+	lookup := barAction{
+		label: "查词", tip: "查词典", icon: iconBook,
+		run: func(a *app, _ *ui.Context, sel barSelection) bool {
+			a.lookUpWord(sel.Text, sel.App, sel.URL)
+			a.showWindow()
+			return false
+		},
+	}
+	translate := barAction{
 		label: "翻译", tip: "翻译选中的文字", icon: iconTranslate,
 		run: func(a *app, _ *ui.Context, sel barSelection) bool {
 			a.translateOffered(sel)
 			return false
 		},
-	}}
-	if n := len(strings.Fields(sel.Text)); n > 1 && n <= phraseLookupWords {
-		actions = append(actions, barAction{
-			label: "查词", tip: "当作词条查询", icon: iconBook,
-			run: func(a *app, _ *ui.Context, sel barSelection) bool {
-				a.lookUpWord(sel.Text, sel.App, sel.URL)
-				a.showWindow()
-				return false
-			},
-		})
+	}
+	var actions []barAction
+	switch n := len(strings.Fields(sel.Text)); {
+	case n == 1 && wordRe.MatchString(sel.Text):
+		actions = []barAction{lookup}
+	case n > 1 && n <= phraseLookupWords:
+		actions = []barAction{translate, lookup}
+	default:
+		actions = []barAction{translate}
 	}
 	actions = append(actions,
 		barAction{
@@ -184,7 +274,8 @@ func barActionsFor(sel barSelection) []barAction {
 					a.monitor.noteOwnCopy(sel.Text)
 				}
 				c.Services().WriteClipboard(sel.Text)
-				return false
+				a.showCopied(sel)
+				return true
 			},
 		},
 	)
@@ -207,27 +298,99 @@ func (a *app) translateOffered(sel barSelection) {
 	a.showWindow()
 }
 
-// floatBarView draws the bar: the text's actions, and the mark that closes it.
+// showCopied shows 已复制 on the bar for a moment, then takes the bar away,
+// unless another selection has taken its place by then.
+func (a *app) showCopied(sel barSelection) {
+	a.mu.Lock()
+	a.barCopied = true
+	win := a.barWin
+	a.mu.Unlock()
+	if win != nil && !win.IsDestroyed() {
+		win.Invalidate()
+	}
+	time.AfterFunc(barCopiedFor, func() {
+		if cur := a.currentBar(); cur != nil && cur.Text == sel.Text {
+			a.hideFloatBar()
+		}
+	})
+}
+
+// floatBarView draws the bar: the text's actions, the likeliest one tinted,
+// and the mark that closes it.
 func (a *app) floatBarView(c *ui.Context) {
 	pal := paletteFor(a.dark(c))
-	sel := a.currentBar()
-	ui.Row(c).Fill().Gap(2).Padding(4).AlignItems(ui.Center).Background(pal.bg).
+	a.mu.Lock()
+	sel := a.bar
+	hover, press, copied := a.barHover, a.barPress, a.barCopied
+	a.mu.Unlock()
+	ui.Row(c).Fill().Gap(barGap).Padding(barPad).AlignItems(ui.Center).Background(pal.bg).
 		Children(func() {
 			if sel == nil {
 				return
 			}
-			for _, act := range barActionsFor(*sel) {
-				if barButton(c, pal, act.icon, act.label, act.tip) {
+			acts := barActionsFor(*sel)
+			for i, act := range acts {
+				label := act.label
+				if copied && act.label == "复制" {
+					label = "已复制"
+				}
+				look := barLook{primary: i == 0, hover: hover == i, press: press == i}
+				if floatButton(c, pal, look, act.icon, label, act.tip, barLabelledW) {
 					if !act.run(a, c, *sel) {
 						a.hideFloatBar()
 					}
 				}
 			}
-			ui.Box(c).Size(1, 16).Margin(0, 3).Background(pal.border)
-			if barButton(c, pal, iconX, "", "关闭") {
+			ui.Box(c).Size(1, 16).Margin(0, (barRuleW-1-2*barGap)/2).Shrink(0).Background(pal.border)
+			close := len(acts)
+			if floatButton(c, pal, barLook{hover: hover == close, press: press == close}, iconX, "", "关闭", barIconW) {
 				a.hideFloatBar()
 			}
 		})
+}
+
+// barLook is how one button of the bar is drawn: the likeliest action is
+// tinted, and the pointer over it or pressing it shows.
+type barLook struct{ primary, hover, press bool }
+
+// floatButton is one button of the bar, of a fixed width so that its label
+// stays on one line.
+func floatButton(c *ui.Context, pal palette, look barLook, icon *ui.SVG, label, tip string, width int) bool {
+	el := ui.Row(c).Width(float32(width)).Height(barButtonH).Shrink(0).Gap(5).
+		AlignItems(ui.Center).Justify(ui.Center).Radius(7).Cursor(ui.CursorPointer)
+	fg, iconFg := pal.text, pal.muted
+	bg := ui.Color{}
+	if look.primary {
+		fg, iconFg, bg = pal.primary, pal.primary, pal.accentLight
+	}
+	hover := look.hover || el.Hovered()
+	press := look.press || el.Pressed()
+	switch {
+	case press && look.primary:
+		bg = pal.primary.Alpha(0.22)
+	case press:
+		bg = pal.text.Alpha(0.13)
+	case hover && look.primary:
+		bg = pal.primary.Alpha(0.16)
+	case hover:
+		bg = pal.text.Alpha(0.07)
+		iconFg = pal.text
+	}
+	if bg != (ui.Color{}) {
+		el.Background(bg)
+	}
+	el.Children(func() {
+		ui.Icon(c, icon).FontSize(14).TextColor(iconFg)
+		if label != "" {
+			ui.Text(c, label).FontSize(13).FontWeight(500).TextColor(fg).NoWrap()
+		}
+	})
+	name := label
+	if name == "" {
+		name = tip
+	}
+	el.Tooltip(tip).Label(name)
+	return el.Clicked()
 }
 
 // placeFloatBar shows the bar above the point the selection ended at, kept on
@@ -251,10 +414,10 @@ func (a *app) placeFloatBar(sel barSelection) {
 			at = mygo.Screen.CursorScreenPoint()
 		}
 		w, h := barWidth(sel), barHeight
-		x, y := at.X-w/2, at.Y-h-12
+		x, y, below := barOrigin(sel, at, w, h)
 		area := mygo.Screen.DisplayNearestPoint(at).WorkArea
 		if y < area.Y {
-			y = at.Y + 20 // no room above: under the pointer
+			y = below // no room above the selection: under it
 		}
 		x = clampInt(x, area.X+4, area.X+area.Width-w-4)
 		y = clampInt(y, area.Y+4, area.Y+area.Height-h-4)
@@ -309,4 +472,23 @@ func clampInt(v, lo, hi int) int {
 		v = lo
 	}
 	return v
+}
+
+// barOrigin is where the bar goes for a selection ending at the point at:
+// centred over the selection, its bottom clear of the selection's first line,
+// and, as below, the top it takes under the selection's last line when
+// there is no room above.
+func barOrigin(sel barSelection, at mygo.Point, w, h int) (x, y, below int) {
+	cx, top, bottom := at.X, at.Y, at.Y
+	if sel.HasFrom {
+		cx = (sel.From.X + at.X) / 2
+		top, bottom = sel.From.Y, at.Y
+		if top > bottom {
+			top, bottom = bottom, top
+		}
+	}
+	x = cx - w/2
+	y = top - barLineHalf - barClearance - h
+	below = bottom + barLineHalf + barClearance
+	return x, y, below
 }
