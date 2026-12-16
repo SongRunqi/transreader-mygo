@@ -106,5 +106,6 @@ func withAlpha(c ui.Color, a float32) ui.Color { return c.Alpha(a) }
 // fontSerif is the family list the web UI used for the English sentence.
 const fontSerif = `"Iowan Old Style", Georgia, serif`
 
-// fontSans matches the web UI's body font stack.
-const fontSans = `-apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", "PingFang SC", sans-serif`
+// fontSans matches the web UI's body font stack; Windows, which has none
+// of the Apple fonts, falls through to Segoe UI and Microsoft YaHei.
+const fontSans = `-apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", "PingFang SC", "Segoe UI", "Microsoft YaHei UI", sans-serif`

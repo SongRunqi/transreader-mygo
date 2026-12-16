@@ -14,7 +14,7 @@ import (
 // streams, so the user sees the sentence being written.
 func (a *app) writingAssist() {
 	if a.desktop == nil {
-		a.setStatus("写作辅助需要 macOS 原生模块")
+		a.setStatus("写作辅助需要" + nativeName)
 		return
 	}
 	app, err := a.desktop.FocusedApp()
@@ -144,7 +144,7 @@ func (a *app) translateClipboard() {
 // translates it.
 func (a *app) captureTranslate() {
 	if a.desktop == nil {
-		a.setStatus("截图翻译需要 macOS 原生模块")
+		a.setStatus("截图翻译需要" + nativeName)
 		return
 	}
 	path := tempPNG("capture")

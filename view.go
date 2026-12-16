@@ -74,10 +74,8 @@ func (a *app) longTextDialog(c *ui.Context) {
 // header draws the title bar zone: the traffic lights sit in it, and the
 // buttons line up with their centre.
 func (a *app) header(c *ui.Context, pal palette, bar ui.TitleBar) {
-	leftPad := float32(78) - 8 // the web UI's 78px, less the row's own gap
-	if bar.Left > leftPad {
-		leftPad = bar.Left
-	}
+	// leftPad keeps clear of the traffic lights, edge of Windows' buttons.
+	leftPad, edge := headerInsets(bar)
 	headerBg := pal.bg
 	if a.dark(c) {
 		headerBg = pal.bg.Mix(ui.Hex("#282828"), 0.72)
@@ -91,7 +89,6 @@ func (a *app) header(c *ui.Context, pal palette, bar ui.TitleBar) {
 	// row. In a narrower window that padding goes, and the tabs follow the
 	// lights.
 	const pinWidth float32 = 28
-	const edge float32 = 10 // the header's padding on the right
 	pad := leftPad - edge
 	width, _ := c.Size()
 	if width < centredWidth || pad < 0 {

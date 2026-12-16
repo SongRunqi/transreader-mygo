@@ -11,7 +11,7 @@ import (
 )
 
 // _module describes the module to the runtime.
-var _module = &_native.Module{Name: "Desktop", Symbol: "desktop", Langs: []string{"swift"}, MinMacOS: "13", Dir: _dir(), Errors: []*_native.Error{ErrNoTarget, ErrNoCopy, ErrCaptureCanceled}, Deps: []string{}}
+var _module = &_native.Module{Name: "Desktop", Symbol: "desktop", Langs: []string{"swift", "rust"}, MinMacOS: "13", Dir: _dir(), Errors: []*_native.Error{ErrNoTarget, ErrNoCopy, ErrCaptureCanceled}, Deps: []string{}}
 
 // _dir returns the package's directory when the binary knows it, where
 // mygo dev builds the implementation for go test and go run.

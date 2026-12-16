@@ -1,0 +1,5 @@
+# Check text files out with LF on every platform. Git for Windows converts
+# to CRLF by default, and mygo then no longer recognises the generated
+# modules/desktop/desktop_native.go (it looks for its header followed by
+# "\n"), so a Windows build would leave the native module out.
+* text=auto eol=lf
