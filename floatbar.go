@@ -23,8 +23,8 @@ type barSelection struct {
 	PID  int
 	URL  string
 	// At is where the pointer let the selection go, in screen points, and
-	// From where it pressed to start it; the bar shows above the higher of
-	// the two lines. HasPoint and HasFrom are false when they are not known.
+	// From where it pressed to start it; the bar shows at the bottom right of
+	// whichever of the two ends the selection. HasPoint and HasFrom are false when they are not known.
 	At       mygo.Point
 	HasPoint bool
 	From     mygo.Point
@@ -52,10 +52,12 @@ const (
 	barHeight  = barButtonW + 2*barPad
 
 	// barLineHalf is about half a line of text: the pointer that selected
-	// presses in the middle of a line, and the bar clears its top by
-	// barClearance.
+	// lets go in the middle of a line. The bar sits barOffsetX right of where
+	// the selection ends and barClearance under that line, as picked on the
+	// sample page.
 	barLineHalf  = 11
-	barClearance = 8
+	barOffsetX   = 4
+	barClearance = 6
 	// barCopiedFor is how long 已复制 shows before the bar goes.
 	barCopiedFor = 600 * time.Millisecond
 )
@@ -394,7 +396,8 @@ func floatButton(c *ui.Context, col barColors, look barLook, icon *ui.SVG, name,
 	return el.Clicked()
 }
 
-// placeFloatBar shows the bar above the point the selection ended at, kept on
+// placeFloatBar shows the bar at the bottom right of where the selection ends,
+// or over that line when there is no room under it, kept on
 // the screen, making its panel the first time. It does nothing until the app
 // runs.
 func (a *app) placeFloatBar(sel barSelection) {
@@ -415,10 +418,10 @@ func (a *app) placeFloatBar(sel barSelection) {
 			at = mygo.Screen.CursorScreenPoint()
 		}
 		w, h := barWidth(sel), barHeight
-		x, y, below := barOrigin(sel, at, w, h)
+		x, y, above := barOrigin(sel, at, w, h)
 		area := mygo.Screen.DisplayNearestPoint(at).WorkArea
-		if y < area.Y {
-			y = below // no room above the selection: under it
+		if y+h > area.Y+area.Height {
+			y = above // no room under the selection: over its last line
 		}
 		x = clampInt(x, area.X+4, area.X+area.Width-w-4)
 		y = clampInt(y, area.Y+4, area.Y+area.Height-h-4)
@@ -475,21 +478,31 @@ func clampInt(v, lo, hi int) int {
 	return v
 }
 
-// barOrigin is where the bar goes for a selection ending at the point at:
-// centred over the selection, its bottom clear of the selection's first line,
-// and, as below, the top it takes under the selection's last line when
-// there is no room above.
-func barOrigin(sel barSelection, at mygo.Point, w, h int) (x, y, below int) {
-	cx, top, bottom := at.X, at.Y, at.Y
-	if sel.HasFrom {
-		cx = (sel.From.X + at.X) / 2
-		top, bottom = sel.From.Y, at.Y
-		if top > bottom {
-			top, bottom = bottom, top
-		}
+// barOrigin is where the bar goes for a selection the pointer let go of at
+// the point at: at the bottom right of where the selection ends, its top
+// clear of that line. above is the top it takes over that line when there is
+// no room under it.
+func barOrigin(sel barSelection, at mygo.Point, w, h int) (x, y, above int) {
+	end := selectionEnd(sel, at)
+	x = end.X + barOffsetX
+	y = end.Y + barLineHalf + barClearance
+	above = end.Y - barLineHalf - barClearance - h
+	return x, y, above
+}
+
+// selectionEnd is where a selection ends in reading order: where the pointer
+// let go, unless it dragged backwards, up a line or leftwards on one line,
+// when the selection ends where it pressed.
+func selectionEnd(sel barSelection, at mygo.Point) mygo.Point {
+	if !sel.HasFrom {
+		return at
 	}
-	x = cx - w/2
-	y = top - barLineHalf - barClearance - h
-	below = bottom + barLineHalf + barClearance
-	return x, y, below
+	from := sel.From
+	switch dy := from.Y - at.Y; {
+	case dy > barLineHalf: // pressed on a lower line
+		return from
+	case dy >= -barLineHalf && from.X > at.X: // the same line, leftwards
+		return from
+	}
+	return at
 }

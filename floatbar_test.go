@@ -239,22 +239,38 @@ func TestBarClearsTheSelection(t *testing.T) {
 		From: mygo.Point{X: 200, Y: 300}, HasFrom: true,
 	}
 	at := mygo.Point{X: 400, Y: 360} // dragged down two lines
-	x, y, below := barOrigin(sel, at, 100, barHeight)
-	if x != 250 {
-		t.Errorf("x = %d, want centred at 300", x)
+	x, y, above := barOrigin(sel, at, 100, barHeight)
+	if x != 400+barOffsetX {
+		t.Errorf("x = %d, want just right of where it ended", x)
 	}
-	if y+barHeight > 300-barLineHalf {
-		t.Errorf("bottom %d covers the first line (top about %d)", y+barHeight, 300-barLineHalf)
+	if y < 360+barLineHalf {
+		t.Errorf("top %d covers the last line (bottom about %d)", y, 360+barLineHalf)
 	}
-	if below < 360+barLineHalf {
-		t.Errorf("below = %d covers the last line", below)
+	if y != 360+barLineHalf+barClearance {
+		t.Errorf("y = %d, want %d under the last line", y, 360+barLineHalf+barClearance)
+	}
+	if above+barHeight > 360-barLineHalf {
+		t.Errorf("above = %d covers the last line", above)
 	}
 
-	// Dragged upwards: the higher point is where it ended.
+	// Dragged upwards: the selection ends where it pressed.
 	sel.From = mygo.Point{X: 400, Y: 360}
-	_, y2, _ := barOrigin(sel, mygo.Point{X: 200, Y: 300}, 100, barHeight)
-	if y2 != y {
-		t.Errorf("upward drag: y = %d, want %d", y2, y)
+	x2, y2, _ := barOrigin(sel, mygo.Point{X: 200, Y: 300}, 100, barHeight)
+	if x2 != x || y2 != y {
+		t.Errorf("upward drag: at %d,%d, want %d,%d", x2, y2, x, y)
+	}
+
+	// Leftwards on one line: the right end is where it pressed.
+	sel.From = mygo.Point{X: 400, Y: 302}
+	x3, y3, _ := barOrigin(sel, mygo.Point{X: 200, Y: 300}, 100, barHeight)
+	if x3 != 400+barOffsetX || y3 != 302+barLineHalf+barClearance {
+		t.Errorf("leftward drag: at %d,%d", x3, y3)
+	}
+
+	// A double click: only where it let go is known.
+	x4, y4, _ := barOrigin(barSelection{}, mygo.Point{X: 250, Y: 120}, 100, barHeight)
+	if x4 != 250+barOffsetX || y4 != 120+barLineHalf+barClearance {
+		t.Errorf("double click: at %d,%d", x4, y4)
 	}
 }
 
