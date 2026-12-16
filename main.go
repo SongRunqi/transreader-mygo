@@ -21,6 +21,9 @@ var updaterReady bool
 func main() {
 	// A subcommand runs headless, without a window, tray or global shortcuts:
 	// the same binary is the command line tool the skill calls.
+	if len(os.Args) > 1 {
+		attachConsole()
+	}
 	if handled, code := runCLI(os.Args[1:]); handled {
 		os.Exit(code)
 	}
@@ -55,7 +58,7 @@ func runGUI() {
 		a.desktop = sys
 		a.monitor = newMonitor(a, sys)
 	} else {
-		log.Printf("macOS 原生模块不可用：%v", err)
+		log.Printf("%s不可用：%v", nativeName(), err)
 	}
 
 	mygo.App.WhenReady(func() {
@@ -71,8 +74,10 @@ func runGUI() {
 			// the header's is 19, so they move down six points to line up
 			// with the header buttons.
 			TrafficLightPosition: &mygo.Point{X: 9, Y: 12},
-			BackgroundColor:      "#FAF9F7",
-			Content:              ui.View(a.view),
+			// Windows draws its window buttons in the header, as tall as it.
+			TitleBarHeight:  int(headerHeight),
+			BackgroundColor: "#FAF9F7",
+			Content:         ui.View(a.view),
 		})
 
 		// Quitting closes the windows: without this the window refusing to
@@ -277,12 +282,12 @@ func makeTray(a *app) {
 		mygo.Separator(),
 		monitorItem,
 		mygo.Separator(),
-		{Label: "设置…", Accelerator: "Cmd+,", Click: func(*mygo.MenuItem, *mygo.Window) { a.showSettings() }},
+		{Label: "设置…", Accelerator: "CmdOrCtrl+,", Click: func(*mygo.MenuItem, *mygo.Window) { a.showSettings() }},
 		updater.MenuItem(),
-		{Label: "授权辅助功能…", Click: func(*mygo.MenuItem, *mygo.Window) { a.showPermissionGuide(desktopAccessibility) }},
+		macOnly(&mygo.MenuItem{Label: "授权辅助功能…", Click: func(*mygo.MenuItem, *mygo.Window) { a.showPermissionGuide(desktopAccessibility) }}),
 		{Label: "演示流式效果", Click: func(*mygo.MenuItem, *mygo.Window) { a.startDemo() }},
 		{Label: "切换主题", Click: func(*mygo.MenuItem, *mygo.Window) { a.cycleTheme() }},
-		{Label: "安装 PopClip 扩展", Click: func(*mygo.MenuItem, *mygo.Window) { a.installPopClip() }},
+		macOnly(&mygo.MenuItem{Label: "安装 PopClip 扩展", Click: func(*mygo.MenuItem, *mygo.Window) { a.installPopClip() }}),
 		{Label: "安装命令行工具与 Skill…", Click: func(*mygo.MenuItem, *mygo.Window) { a.askInstallCommandLine() }},
 		{Label: "检查 Skill 更新…", Click: func(*mygo.MenuItem, *mygo.Window) { a.checkSkillUpdates() }},
 		mygo.Separator(),

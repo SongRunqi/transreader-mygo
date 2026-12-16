@@ -1,8 +1,9 @@
 # TransReader (Go / MyGo)
 
 TransReader 的 Go 重写版，用 [MyGo](https://mygo.run) 的原生 UI：界面不用网页，由 MyGo
-直接用 GPU 绘制。需要 macOS 深层能力（辅助功能、模拟按键、Vision OCR）的部分放在
-Swift 原生模块 `modules/desktop` 里。
+直接用 GPU 绘制。支持 macOS 和 Windows。需要系统深层能力（读取选中文字、模拟按键、
+OCR、框选截图）的部分放在原生模块 `modules/desktop` 里：macOS 用 Swift（辅助功能、
+CGEvent、Vision），Windows 用 Rust（UI Automation、SendInput、Windows.Media.Ocr）。
 
 ## 运行
 
@@ -16,6 +17,32 @@ TR_LIVE=1 go test -run 'TestLive' -v ./          # 真实调用一次 API / 有�
 TR_DESKTOP=1 go test -run TestDesktop -v ./      # 驱动 TextEdit 验证写入
 go tool mygo native check ./modules/desktop      # 检查 Swift 模块
 ```
+
+### Windows
+
+需要 Go 和 Rust（[rustup](https://rustup.rs)，默认的 MSVC 工具链即可）。macOS 上开发不需要 Rust。
+
+```powershell
+go tool mygo dev                                  # 开发
+go tool mygo build -platform windows/amd64        # 打包到 build\windows-amd64\，并生成 NSIS 安装包
+.\build\windows-amd64\TransReader.exe
+go tool mygo native check -lang rust ./modules/desktop   # 检查 Rust 模块
+```
+
+在 Linux / macOS 上也能交叉编译：装好 `zig` 和 `cargo-zigbuild`，并
+`rustup target add x86_64-pc-windows-gnu`，再运行
+`go tool mygo build -platform windows/amd64 -skip-installer`。
+
+Windows 版与 macOS 版的差别：
+
+- 默认快捷键是 Ctrl+Alt+字母（macOS 是 ⌥⌘+字母）；设置里的 cmd 指 Windows 键
+- 不需要授权，没有「权限」设置和权限引导；也没有 PopClip
+- 写作辅助直接改写输入框的整段内容；只选中一部分时，按键输入替换选区
+- 读取网页地址靠浏览器地址栏，「从已打开网页添加」每个浏览器窗口只能读到当前标签页
+- 截图翻译用 Windows 自带 OCR，系统里需要有英语语言包（设置 → 时间和语言 → 语言）
+- 以管理员身份运行的程序，普通权限的 TransReader 不能向它输入文字（Windows 的 UIPI 限制）
+- 命令行工具 `transreader.exe` 是 GUI 程序：在终端直接运行时输出会出现在提示符之后，
+  管道和重定向（Agent 调用时就是这样）不受影响
 
 ## 命令行与 Agent Skill
 

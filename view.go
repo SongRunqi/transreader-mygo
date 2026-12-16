@@ -78,6 +78,12 @@ func (a *app) header(c *ui.Context, pal palette, bar ui.TitleBar) {
 	if bar.Left > leftPad {
 		leftPad = bar.Left
 	}
+	edge := float32(10) // the header's padding on the right
+	if onWindows {
+		// No traffic lights on the left; the window buttons take the right.
+		leftPad = max(bar.Left, 10)
+		edge += bar.Right
+	}
 	headerBg := pal.bg
 	if a.dark(c) {
 		headerBg = pal.bg.Mix(ui.Hex("#282828"), 0.72)
@@ -91,7 +97,6 @@ func (a *app) header(c *ui.Context, pal palette, bar ui.TitleBar) {
 	// row. In a narrower window that padding goes, and the tabs follow the
 	// lights.
 	const pinWidth float32 = 28
-	const edge float32 = 10 // the header's padding on the right
 	pad := leftPad - edge
 	width, _ := c.Size()
 	if width < centredWidth || pad < 0 {

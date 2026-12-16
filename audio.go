@@ -21,37 +21,54 @@ var errSuperseded = errors.New("superseded")
 // audioPlayer keeps one sound at a time: playing another stops the one before,
 // as a reader clicking word after word expects.
 type audioPlayer struct {
-	mu  sync.Mutex
-	cmd *exec.Cmd
-	gen int
+	mu   sync.Mutex
+	stop func() // stops the sound playing now, nil when none plays
+	gen  int
 }
 
-// play runs the player and waits for it, telling a sound that a newer one cut
-// off apart from one that failed.
-func (p *audioPlayer) play(name string, args ...string) error {
+// begin stops the sound playing now and makes stop the way to stop the next
+// one, returning its generation, which done compares.
+func (p *audioPlayer) begin(stop func()) int {
 	p.mu.Lock()
-	if p.cmd != nil && p.cmd.Process != nil {
-		_ = p.cmd.Process.Kill()
+	defer p.mu.Unlock()
+	if p.stop != nil {
+		p.stop()
 	}
-	cmd := exec.Command(name, args...)
-	if err := cmd.Start(); err != nil {
-		p.mu.Unlock()
-		return err
-	}
-	p.cmd = cmd
+	p.stop = stop
 	p.gen++
-	gen := p.gen
-	p.mu.Unlock()
+	return p.gen
+}
 
-	err := cmd.Wait()
-
+// done ends the sound of generation gen, telling one that a newer sound cut
+// off apart from one that ended or failed on its own.
+func (p *audioPlayer) done(gen int, err error) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.gen != gen {
 		return errSuperseded
 	}
-	p.cmd = nil
+	p.stop = nil
 	return err
+}
+
+// play runs the player and waits for it, telling a sound that a newer one cut
+// off apart from one that failed.
+func (p *audioPlayer) play(name string, args ...string) error {
+	return p.playEnv(nil, name, args...)
+}
+
+// playEnv is play with env added to the player's environment.
+func (p *audioPlayer) playEnv(env []string, name string, args ...string) error {
+	cmd := exec.Command(name, args...)
+	if len(env) > 0 {
+		cmd.Env = append(os.Environ(), env...)
+	}
+	hideConsole(cmd)
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	gen := p.begin(func() { _ = cmd.Process.Kill() })
+	return p.done(gen, cmd.Wait())
 }
 
 // audioURLFor is Youdao's recording of a word, which the lookup uses and the
@@ -74,7 +91,7 @@ func (a *app) pronounce(w wordResult) {
 	go func() {
 		if recording != "" {
 			if path, err := fetchAudio(recording); err == nil {
-				played := a.audio.play("afplay", path)
+				played := a.playRecording(path)
 				os.Remove(path)
 				if played == nil || errors.Is(played, errSuperseded) {
 					return
@@ -83,10 +100,8 @@ func (a *app) pronounce(w wordResult) {
 		}
 		// The system voice says the word when the recording is missing or the
 		// player cannot open it.
-		if err := a.audio.play("say", "-v", "Samantha", word); err != nil && !errors.Is(err, errSuperseded) {
-			if fallback := a.audio.play("say", word); fallback != nil && !errors.Is(fallback, errSuperseded) {
-				a.setStatus("发音播放失败：" + fallback.Error())
-			}
+		if err := a.speakWord(word); err != nil && !errors.Is(err, errSuperseded) {
+			a.setStatus("发音播放失败：" + err.Error())
 		}
 	}()
 }

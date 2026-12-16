@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- 支持 Windows：原生模块新增 Rust 实现（UI Automation 取词与改写、SendInput 输入、剪贴板、框选截图、Windows OCR），朗读改用应用内播放与系统语音，默认快捷键为 Ctrl+Alt+字母；macOS 行为不变
+
 ## 0.3.4
 
 - 查词弹窗只挂在点击的那一次出现上：同一个词在其他句子里出现时，不再跟着一起弹出

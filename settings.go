@@ -287,10 +287,13 @@ func (a *app) settingsView(c *ui.Context, pal palette) {
 				})
 
 				// ─── 权限 ───
-				section(c, pal, "权限", func() {
-					permissionRow(c, pal, a, "辅助功能（划词、写作辅助）", desktop.Accessibility)
-					permissionRow(c, pal, a, "屏幕录制（截图翻译）", desktop.ScreenRecording)
-				})
+				// Windows asks no permission for either: the section is macOS's.
+				if !onWindows {
+					section(c, pal, "权限", func() {
+						permissionRow(c, pal, a, "辅助功能（划词、写作辅助）", desktop.Accessibility)
+						permissionRow(c, pal, a, "屏幕录制（截图翻译）", desktop.ScreenRecording)
+					})
+				}
 
 				// ─── 网络代理 ───
 				section(c, pal, "网络代理", func() {
@@ -504,7 +507,7 @@ func shortcutProblems(list []shortcutSetting) []string {
 	for i, sc := range list {
 		acc, ok := accelerator(strings.TrimSpace(sc.Accel))
 		if !ok {
-			problems[i] = "无法识别，例如 option+cmd+t"
+			problems[i] = "无法识别，例如 " + shortcutMods() + "+t"
 			any = true
 			continue
 		}
@@ -723,7 +726,17 @@ var shortcutSymbols = map[string]string{
 	"cmd":   "⌘", "command": "⌘", "super": "⌘",
 }
 
-// shortcutDisplay writes a shortcut with the symbols macOS shows, as "⌥⌘T".
+// shortcutWords maps them to the names Windows writes, as "Ctrl+Alt+T": its
+// Windows key is the config's cmd.
+var shortcutWords = map[string]string{
+	"ctrl": "Ctrl", "control": "Ctrl",
+	"option": "Alt", "alt": "Alt", "opt": "Alt",
+	"shift": "Shift",
+	"cmd":   "Win", "command": "Win", "super": "Win",
+}
+
+// shortcutDisplay writes a shortcut with the symbols macOS shows, as "⌥⌘T",
+// or with the names Windows writes, as "Ctrl+Alt+T".
 func shortcutDisplay(accel string) string {
 	accel = strings.TrimSpace(accel)
 	if accel == "" {
@@ -733,6 +746,15 @@ func shortcutDisplay(accel string) string {
 	key := parts[len(parts)-1]
 	if len([]rune(key)) == 1 {
 		key = strings.ToUpper(key)
+	}
+	if onWindows {
+		var out []string
+		for _, p := range parts[:len(parts)-1] {
+			if w, ok := shortcutWords[strings.ToLower(strings.TrimSpace(p))]; ok {
+				out = append(out, w)
+			}
+		}
+		return strings.Join(append(out, key), "+")
 	}
 	var out strings.Builder
 	for _, p := range parts[:len(parts)-1] {
@@ -789,7 +811,7 @@ func (a *app) loadBrowserPages(form *settingsState) {
 		form.Pages = append(form.Pages, pageChoice{Label: label + " — " + page.URL, URL: page.URL})
 	}
 	if len(form.Pages) == 0 {
-		form.PageStatus = "没有读到网页；首次读取时请允许 TransReader 控制 Safari、Chrome 等浏览器"
+		form.PageStatus = noPagesHint()
 		return
 	}
 	form.PageChoice = form.Pages[0].Label
