@@ -25,12 +25,12 @@ var providers = map[string]Provider{
 }
 
 var defaultShortcuts = map[string]string{
-	"capture_translate": shortcutMods() + "+t",
-	"toggle_window":     shortcutMods() + "+w",
-	"toggle_pin":        shortcutMods() + "+p",
-	"toggle_monitor":    shortcutMods() + "+m",
-	"enhance_translate": shortcutMods() + "+e",
-	"paste_translate":   shortcutMods() + "+v",
+	"capture_translate": shortcutMods + "+t",
+	"toggle_window":     shortcutMods + "+w",
+	"toggle_pin":        shortcutMods + "+p",
+	"toggle_monitor":    shortcutMods + "+m",
+	"enhance_translate": shortcutMods + "+e",
+	"paste_translate":   shortcutMods + "+v",
 }
 
 // shortcutSettings lists the global shortcuts in the order the settings page

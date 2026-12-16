@@ -227,8 +227,11 @@ gh secret set MYGO_UPDATER_PRIVATE_KEY < ~/Library/Application\ Support/mygo/upd
 | `cli*.go` / `learn.go` / `grammar_tags.go` | 命令行、学习记录、语法标签与历史摘要 |
 | `skill.go` / `resources/skills/` | 自带 skill 的内容与安装 |
 | `docs/cli-and-skill.md` | 命令行与 skill 的设计方案 |
-| `modules/desktop/` | Swift 原生模块：辅助功能、模拟按键、OCR、截屏 |
+| `modules/desktop/` | 原生模块：`desktop.go` 是接口；`swift/` 是 macOS 实现（辅助功能、模拟按键、Vision OCR、截屏）；`rust/src/win/` 是 Windows 实现（UI Automation、SendInput、剪贴板、框选截图、Windows OCR） |
+| `platform_other.go` / `platform_windows.go` | 两个平台在 Go 这边的差别：默认快捷键与写法、权限设置、只属于 macOS 的菜单项、顶栏留白 |
+| `audio_*.go` / `console_*.go` | 按平台播放发音；Windows 上命令行工具接上终端输出 |
 | `.github/workflows/release.yml` | tag 触发的签名、公证、打包与自动更新发布 |
+| `.github/workflows/windows.yml` | PR 与 main 上的 Windows 构建检查 |
 | `CHANGELOG.md` | 版本更新说明，发布时写入更新清单 |
 
 ## License

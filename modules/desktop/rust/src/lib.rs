@@ -8,10 +8,8 @@
 
 mod mygo;
 
-#[cfg(windows)]
-mod capture;
-#[cfg(windows)]
-mod ocr;
+/// The Windows implementation, in win/: the desktop, the region picker and
+/// OCR.
 #[cfg(windows)]
 mod win;
 

@@ -11,7 +11,9 @@ use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::UI::HiDpi::{SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
+use windows::Win32::UI::HiDpi::{
+    SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+};
 use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, VK_ESCAPE};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -108,15 +110,28 @@ fn memory_dc(w: i32, h: i32, pixels: &[u8]) -> Result<(HDC, HBITMAP), Error> {
 }
 
 fn lparam_point(l: LPARAM) -> (i32, i32) {
-    ((l.0 & 0xffff) as u16 as i16 as i32, ((l.0 >> 16) & 0xffff) as u16 as i16 as i32)
+    (
+        (l.0 & 0xffff) as u16 as i16 as i32,
+        ((l.0 >> 16) & 0xffff) as u16 as i16 as i32,
+    )
 }
 
 fn rect_of(a: (i32, i32), b: (i32, i32)) -> RECT {
-    RECT { left: a.0.min(b.0), top: a.1.min(b.1), right: a.0.max(b.0) + 1, bottom: a.1.max(b.1) + 1 }
+    RECT {
+        left: a.0.min(b.0),
+        top: a.1.min(b.1),
+        right: a.0.max(b.0) + 1,
+        bottom: a.1.max(b.1) + 1,
+    }
 }
 
 fn grow(r: RECT, by: i32) -> RECT {
-    RECT { left: r.left - by, top: r.top - by, right: r.right + by, bottom: r.bottom + by }
+    RECT {
+        left: r.left - by,
+        top: r.top - by,
+        right: r.right + by,
+        bottom: r.bottom + by,
+    }
 }
 
 fn union(a: Option<RECT>, b: Option<RECT>) -> Option<RECT> {
@@ -158,7 +173,17 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                     if let Some(sel) = st.sel {
                         let saved = SaveDC(hdc);
                         ExcludeClipRect(hdc, sel.left, sel.top, sel.right, sel.bottom);
-                        let _ = BitBlt(hdc, area.left, area.top, w, h, Some(st.dim), area.left, area.top, SRCCOPY);
+                        let _ = BitBlt(
+                            hdc,
+                            area.left,
+                            area.top,
+                            w,
+                            h,
+                            Some(st.dim),
+                            area.left,
+                            area.top,
+                            SRCCOPY,
+                        );
                         let _ = RestoreDC(hdc, saved);
                         let _ = BitBlt(
                             hdc,
@@ -173,7 +198,17 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                         );
                         FrameRect(hdc, &grow(sel, 1), st.border);
                     } else {
-                        let _ = BitBlt(hdc, area.left, area.top, w, h, Some(st.dim), area.left, area.top, SRCCOPY);
+                        let _ = BitBlt(
+                            hdc,
+                            area.left,
+                            area.top,
+                            w,
+                            h,
+                            Some(st.dim),
+                            area.left,
+                            area.top,
+                            SRCCOPY,
+                        );
                     }
                 }
             });
@@ -236,7 +271,8 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
 /// path as a PNG.
 pub fn select_region(path: &str) -> Result<(), Error> {
     // Physical pixels throughout: the still, the window and the mouse.
-    let previous = unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+    let previous =
+        unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
     let result = pick(path);
     unsafe {
         if !previous.is_invalid() {
@@ -251,14 +287,22 @@ fn pick(path: &str) -> Result<(), Error> {
     let dimmed: Vec<u8> = still
         .pixels
         .chunks_exact(4)
-        .flat_map(|p| [(p[0] as u16 * 9 / 20) as u8, (p[1] as u16 * 9 / 20) as u8, (p[2] as u16 * 9 / 20) as u8, 255])
+        .flat_map(|p| {
+            [
+                (p[0] as u16 * 9 / 20) as u8,
+                (p[1] as u16 * 9 / 20) as u8,
+                (p[2] as u16 * 9 / 20) as u8,
+                255,
+            ]
+        })
         .collect();
     let (bright, bright_bmp) = memory_dc(still.w, still.h, &still.pixels)?;
     let (dim, dim_bmp) = memory_dc(still.w, still.h, &dimmed)?;
     drop(dimmed);
 
     let picked = unsafe {
-        let instance = GetModuleHandleW(None).map_err(|e| Error::other(format!("GetModuleHandle: {e}")))?;
+        let instance =
+            GetModuleHandleW(None).map_err(|e| Error::other(format!("GetModuleHandle: {e}")))?;
         let class = w!("TransReaderRegionPicker");
         let wc = WNDCLASSEXW {
             cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
@@ -303,7 +347,8 @@ fn pick(path: &str) -> Result<(), Error> {
                 let _ = SetForegroundWindow(hwnd);
                 let mut msg = MSG::default();
                 loop {
-                    let done = STATE.with(|s| s.borrow().as_ref().map(|st| st.done).unwrap_or(true));
+                    let done =
+                        STATE.with(|s| s.borrow().as_ref().map(|st| st.done).unwrap_or(true));
                     if done {
                         break;
                     }
@@ -350,11 +395,16 @@ fn save_png(still: &Still, r: RECT, path: &str) -> Result<(), Error> {
             rgb.extend_from_slice(&[px[2], px[1], px[0]]);
         }
     }
-    let file = std::fs::File::create(path).map_err(|e| Error::other(format!("create {path}: {e}")))?;
+    let file =
+        std::fs::File::create(path).map_err(|e| Error::other(format!("create {path}: {e}")))?;
     let mut enc = png::Encoder::new(std::io::BufWriter::new(file), w, h);
     enc.set_color(png::ColorType::Rgb);
     enc.set_depth(png::BitDepth::Eight);
-    let mut writer = enc.write_header().map_err(|e| Error::other(format!("PNG: {e}")))?;
-    writer.write_image_data(&rgb).map_err(|e| Error::other(format!("PNG: {e}")))?;
+    let mut writer = enc
+        .write_header()
+        .map_err(|e| Error::other(format!("PNG: {e}")))?;
+    writer
+        .write_image_data(&rgb)
+        .map_err(|e| Error::other(format!("PNG: {e}")))?;
     Ok(())
 }

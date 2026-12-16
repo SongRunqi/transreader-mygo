@@ -287,8 +287,7 @@ func (a *app) settingsView(c *ui.Context, pal palette) {
 				})
 
 				// ─── 权限 ───
-				// Windows asks no permission for either: the section is macOS's.
-				if !onWindows {
+				if hasPermissions {
 					section(c, pal, "权限", func() {
 						permissionRow(c, pal, a, "辅助功能（划词、写作辅助）", desktop.Accessibility)
 						permissionRow(c, pal, a, "屏幕录制（截图翻译）", desktop.ScreenRecording)
@@ -507,7 +506,7 @@ func shortcutProblems(list []shortcutSetting) []string {
 	for i, sc := range list {
 		acc, ok := accelerator(strings.TrimSpace(sc.Accel))
 		if !ok {
-			problems[i] = "无法识别，例如 " + shortcutMods() + "+t"
+			problems[i] = "无法识别，例如 " + shortcutMods + "+t"
 			any = true
 			continue
 		}
@@ -717,26 +716,9 @@ func isFunctionKey(key string) bool {
 	return len(key) >= 2 && key[0] == 'f'
 }
 
-// shortcutSymbols maps the config's modifier names to the symbols macOS
-// shows.
-var shortcutSymbols = map[string]string{
-	"ctrl": "⌃", "control": "⌃",
-	"option": "⌥", "alt": "⌥", "opt": "⌥",
-	"shift": "⇧",
-	"cmd":   "⌘", "command": "⌘", "super": "⌘",
-}
-
-// shortcutWords maps them to the names Windows writes, as "Ctrl+Alt+T": its
-// Windows key is the config's cmd.
-var shortcutWords = map[string]string{
-	"ctrl": "Ctrl", "control": "Ctrl",
-	"option": "Alt", "alt": "Alt", "opt": "Alt",
-	"shift": "Shift",
-	"cmd":   "Win", "command": "Win", "super": "Win",
-}
-
-// shortcutDisplay writes a shortcut with the symbols macOS shows, as "⌥⌘T",
-// or with the names Windows writes, as "Ctrl+Alt+T".
+// shortcutDisplay writes a shortcut the way the system does: with the
+// symbols macOS shows, as "⌥⌘T", or the names Windows writes, as
+// "Ctrl+Alt+T" (shortcutSymbols).
 func shortcutDisplay(accel string) string {
 	accel = strings.TrimSpace(accel)
 	if accel == "" {
@@ -747,23 +729,13 @@ func shortcutDisplay(accel string) string {
 	if len([]rune(key)) == 1 {
 		key = strings.ToUpper(key)
 	}
-	if onWindows {
-		var out []string
-		for _, p := range parts[:len(parts)-1] {
-			if w, ok := shortcutWords[strings.ToLower(strings.TrimSpace(p))]; ok {
-				out = append(out, w)
-			}
-		}
-		return strings.Join(append(out, key), "+")
-	}
-	var out strings.Builder
+	var out []string
 	for _, p := range parts[:len(parts)-1] {
 		if sym, ok := shortcutSymbols[strings.ToLower(strings.TrimSpace(p))]; ok {
-			out.WriteString(sym)
+			out = append(out, sym)
 		}
 	}
-	out.WriteString(key)
-	return out.String()
+	return strings.Join(append(out, key), shortcutSeparator)
 }
 
 // runningAppChoices lists the apps the settings page offers to add, without
@@ -811,7 +783,7 @@ func (a *app) loadBrowserPages(form *settingsState) {
 		form.Pages = append(form.Pages, pageChoice{Label: label + " — " + page.URL, URL: page.URL})
 	}
 	if len(form.Pages) == 0 {
-		form.PageStatus = noPagesHint()
+		form.PageStatus = noPagesHint
 		return
 	}
 	form.PageChoice = form.Pages[0].Label

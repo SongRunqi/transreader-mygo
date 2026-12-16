@@ -58,7 +58,7 @@ func runGUI() {
 		a.desktop = sys
 		a.monitor = newMonitor(a, sys)
 	} else {
-		log.Printf("%s不可用：%v", nativeName(), err)
+		log.Printf("%s不可用：%v", nativeName, err)
 	}
 
 	mygo.App.WhenReady(func() {

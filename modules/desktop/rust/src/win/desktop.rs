@@ -9,30 +9,38 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use windows::core::{Interface, BOOL, BSTR, PCWSTR, PWSTR};
-use windows::Win32::System::Variant::VARIANT;
 use windows::Win32::Foundation::{CloseHandle, HANDLE, HGLOBAL, HWND, LPARAM, RECT};
-use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS};
-use windows::Win32::Storage::FileSystem::{GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW};
-use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED};
+use windows::Win32::Graphics::Dwm::{
+    DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS,
+};
+use windows::Win32::Storage::FileSystem::{
+    GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW,
+};
+use windows::Win32::System::Com::{
+    CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED,
+};
 use windows::Win32::System::DataExchange::{
-    CloseClipboard, EmptyClipboard, GetClipboardData, GetClipboardSequenceNumber, OpenClipboard, SetClipboardData,
+    CloseClipboard, EmptyClipboard, GetClipboardData, GetClipboardSequenceNumber, OpenClipboard,
+    SetClipboardData,
 };
 use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
 use windows::Win32::System::Ole::CF_UNICODETEXT;
 use windows::Win32::System::Threading::{
-    GetCurrentProcessId, OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+    GetCurrentProcessId, OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
+    PROCESS_QUERY_LIMITED_INFORMATION,
 };
+use windows::Win32::System::Variant::VARIANT;
 use windows::Win32::UI::Accessibility::*;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP,
-    KEYEVENTF_UNICODE, VIRTUAL_KEY, VK_CONTROL, VK_LBUTTON, VK_LWIN, VK_MENU, VK_RBUTTON, VK_RETURN, VK_RWIN, VK_SHIFT,
-    VK_TAB,
+    GetAsyncKeyState, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYBD_EVENT_FLAGS,
+    KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, VIRTUAL_KEY, VK_CONTROL, VK_LBUTTON, VK_LWIN, VK_MENU,
+    VK_RBUTTON, VK_RETURN, VK_RWIN, VK_SHIFT, VK_TAB,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GetForegroundWindow, GetSystemMetrics, GetWindow, GetWindowLongW, GetWindowTextLengthW,
-    GetWindowTextW, GetWindowThreadProcessId, IsWindowVisible, GWL_EXSTYLE, GW_OWNER, SM_SWAPBUTTON,
-    WS_EX_TOOLWINDOW,
+    EnumWindows, GetForegroundWindow, GetSystemMetrics, GetWindow, GetWindowLongW,
+    GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IsWindowVisible, GWL_EXSTYLE,
+    GW_OWNER, SM_SWAPBUTTON, WS_EX_TOOLWINDOW,
 };
 
 const VK_A: VIRTUAL_KEY = VIRTUAL_KEY(0x41);
@@ -73,8 +81,9 @@ fn automation() -> Result<IUIAutomation, Error> {
         if let Some(a) = cell.borrow().as_ref() {
             return Ok(a.clone());
         }
-        let a: IUIAutomation = unsafe { CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER) }
-            .map_err(|e| win_err("CoCreateInstance(CUIAutomation)", e))?;
+        let a: IUIAutomation =
+            unsafe { CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER) }
+                .map_err(|e| win_err("CoCreateInstance(CUIAutomation)", e))?;
         if let Ok(a2) = a.cast::<IUIAutomation2>() {
             unsafe {
                 let _ = a2.SetConnectionTimeout(3000);
@@ -151,7 +160,9 @@ fn value_of(el: &IUIAutomationElement) -> Option<String> {
 /// address bar does.
 fn in_toolbar(el: &IUIAutomationElement) -> bool {
     let Ok(a) = automation() else { return false };
-    let Ok(walker) = (unsafe { a.ControlViewWalker() }) else { return false };
+    let Ok(walker) = (unsafe { a.ControlViewWalker() }) else {
+        return false;
+    };
     let mut current = el.clone();
     for _ in 0..8 {
         if control_type(&current) == UIA_ToolBarControlTypeId {
@@ -176,12 +187,22 @@ impl Target for UiaTarget {
         let toolbar = in_toolbar(el);
         if let Some(s) = selected_text(el) {
             if !s.trim().is_empty() {
-                return Ok(Text { value: s, whole_value: false, role, in_toolbar: toolbar });
+                return Ok(Text {
+                    value: s,
+                    whole_value: false,
+                    role,
+                    in_toolbar: toolbar,
+                });
             }
         }
         if let Some(v) = value_of(el) {
             if !v.trim().is_empty() {
-                return Ok(Text { value: v, whole_value: true, role, in_toolbar: toolbar });
+                return Ok(Text {
+                    value: v,
+                    whole_value: true,
+                    role,
+                    in_toolbar: toolbar,
+                });
             }
         }
         Err(no_target())
@@ -205,10 +226,16 @@ impl Target for UiaTarget {
                 .0
                 .GetCurrentPatternAs(UIA_ValuePatternId)
                 .map_err(|e| win_err("value pattern", e))?;
-            if pattern.CurrentIsReadOnly().map(|b| b.as_bool()).unwrap_or(true) {
+            if pattern
+                .CurrentIsReadOnly()
+                .map(|b| b.as_bool())
+                .unwrap_or(true)
+            {
                 return Err(Error::other("the element is read-only"));
             }
-            pattern.SetValue(&BSTR::from(text)).map_err(|e| win_err("SetValue", e))
+            pattern
+                .SetValue(&BSTR::from(text))
+                .map_err(|e| win_err("SetValue", e))
         }
     }
 
@@ -225,7 +252,9 @@ fn exe_path(pid: u32) -> Option<String> {
         let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
         let mut buf = vec![0u16; 1024];
         let mut size = buf.len() as u32;
-        let ok = QueryFullProcessImageNameW(h, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut size).is_ok();
+        let ok =
+            QueryFullProcessImageNameW(h, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut size)
+                .is_ok();
         let _ = CloseHandle(h);
         if !ok {
             return None;
@@ -248,12 +277,24 @@ fn file_description(path: &str) -> Option<String> {
             return None;
         }
         let mut data = vec![0u8; size as usize];
-        GetFileVersionInfoW(PCWSTR(wpath.as_ptr()), None, size, data.as_mut_ptr() as *mut c_void).ok()?;
+        GetFileVersionInfoW(
+            PCWSTR(wpath.as_ptr()),
+            None,
+            size,
+            data.as_mut_ptr() as *mut c_void,
+        )
+        .ok()?;
         let mut ptr: *mut c_void = std::ptr::null_mut();
         let mut len = 0u32;
         let key = wide("\\VarFileInfo\\Translation");
         let mut langs: Vec<(u16, u16)> = Vec::new();
-        if VerQueryValueW(data.as_ptr() as *const c_void, PCWSTR(key.as_ptr()), &mut ptr, &mut len).as_bool()
+        if VerQueryValueW(
+            data.as_ptr() as *const c_void,
+            PCWSTR(key.as_ptr()),
+            &mut ptr,
+            &mut len,
+        )
+        .as_bool()
             && len >= 4
         {
             let pairs = std::slice::from_raw_parts(ptr as *const u16, (len / 2) as usize);
@@ -266,10 +307,18 @@ fn file_description(path: &str) -> Option<String> {
         langs.push((0x0409, 0x04B0));
         langs.push((0x0409, 0x04E4));
         for (lang, cp) in langs {
-            let key = wide(&format!("\\StringFileInfo\\{lang:04x}{cp:04x}\\FileDescription"));
+            let key = wide(&format!(
+                "\\StringFileInfo\\{lang:04x}{cp:04x}\\FileDescription"
+            ));
             let mut p: *mut c_void = std::ptr::null_mut();
             let mut n = 0u32;
-            if VerQueryValueW(data.as_ptr() as *const c_void, PCWSTR(key.as_ptr()), &mut p, &mut n).as_bool()
+            if VerQueryValueW(
+                data.as_ptr() as *const c_void,
+                PCWSTR(key.as_ptr()),
+                &mut p,
+                &mut n,
+            )
+            .as_bool()
                 && n > 1
             {
                 let s = std::slice::from_raw_parts(p as *const u16, n as usize);
@@ -289,9 +338,22 @@ fn file_description(path: &str) -> Option<String> {
 fn app_info(pid: u32) -> App {
     let path = exe_path(pid).unwrap_or_default();
     let exe = path.rsplit(['\\', '/']).next().unwrap_or("").to_string();
-    let stem = exe.strip_suffix(".exe").or_else(|| exe.strip_suffix(".EXE")).unwrap_or(&exe).to_string();
-    let name = if path.is_empty() { None } else { file_description(&path) }.unwrap_or(stem);
-    App { pid: pid as i64, name, bundle_id: exe.to_ascii_lowercase() }
+    let stem = exe
+        .strip_suffix(".exe")
+        .or_else(|| exe.strip_suffix(".EXE"))
+        .unwrap_or(&exe)
+        .to_string();
+    let name = if path.is_empty() {
+        None
+    } else {
+        file_description(&path)
+    }
+    .unwrap_or(stem);
+    App {
+        pid: pid as i64,
+        name,
+        bundle_id: exe.to_ascii_lowercase(),
+    }
 }
 
 fn window_pid(hwnd: HWND) -> u32 {
@@ -329,7 +391,13 @@ fn app_window(hwnd: HWND) -> bool {
             return false;
         }
         let mut cloaked = 0u32;
-        if DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, &mut cloaked as *mut u32 as *mut c_void, 4).is_ok()
+        if DwmGetWindowAttribute(
+            hwnd,
+            DWMWA_CLOAKED,
+            &mut cloaked as *mut u32 as *mut c_void,
+            4,
+        )
+        .is_ok()
             && cloaked != 0
         {
             return false;
@@ -359,8 +427,13 @@ fn top_windows() -> Vec<HWND> {
 fn frame(hwnd: HWND) -> Option<RECT> {
     let mut r = RECT::default();
     unsafe {
-        DwmGetWindowAttribute(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS, &mut r as *mut RECT as *mut c_void, std::mem::size_of::<RECT>() as u32)
-            .ok()?;
+        DwmGetWindowAttribute(
+            hwnd,
+            DWMWA_EXTENDED_FRAME_BOUNDS,
+            &mut r as *mut RECT as *mut c_void,
+            std::mem::size_of::<RECT>() as u32,
+        )
+        .ok()?;
     }
     Some(r)
 }
@@ -383,7 +456,11 @@ fn key(vk: VIRTUAL_KEY, up: bool) -> INPUT {
             ki: KEYBDINPUT {
                 wVk: vk,
                 wScan: 0,
-                dwFlags: if up { KEYEVENTF_KEYUP } else { KEYBD_EVENT_FLAGS(0) },
+                dwFlags: if up {
+                    KEYEVENTF_KEYUP
+                } else {
+                    KEYBD_EVENT_FLAGS(0)
+                },
                 time: 0,
                 dwExtraInfo: 0,
             },
@@ -398,7 +475,11 @@ fn unicode(unit: u16, up: bool) -> INPUT {
             ki: KEYBDINPUT {
                 wVk: VIRTUAL_KEY(0),
                 wScan: unit,
-                dwFlags: if up { KEYEVENTF_UNICODE | KEYEVENTF_KEYUP } else { KEYEVENTF_UNICODE },
+                dwFlags: if up {
+                    KEYEVENTF_UNICODE | KEYEVENTF_KEYUP
+                } else {
+                    KEYEVENTF_UNICODE
+                },
                 time: 0,
                 dwExtraInfo: 0,
             },
@@ -410,14 +491,21 @@ fn send(inputs: &[INPUT]) -> Result<(), Error> {
     let sent = unsafe { SendInput(inputs, std::mem::size_of::<INPUT>() as i32) };
     if sent as usize != inputs.len() {
         // UIPI refuses input to apps running as administrator.
-        return Err(Error::other("SendInput was refused (is the app running as administrator?)"));
+        return Err(Error::other(
+            "SendInput was refused (is the app running as administrator?)",
+        ));
     }
     Ok(())
 }
 
 /// send_chord presses a key with a modifier, as Ctrl+C.
 fn send_chord(modifier: VIRTUAL_KEY, k: VIRTUAL_KEY) -> Result<(), Error> {
-    send(&[key(modifier, false), key(k, false), key(k, true), key(modifier, true)])
+    send(&[
+        key(modifier, false),
+        key(k, false),
+        key(k, true),
+        key(modifier, true),
+    ])
 }
 
 fn pressed(vk: VIRTUAL_KEY) -> bool {
@@ -472,7 +560,8 @@ fn write_clipboard_text(text: &str) -> Result<(), Error> {
     let result = unsafe {
         (|| -> Result<(), Error> {
             EmptyClipboard().map_err(|e| win_err("EmptyClipboard", e))?;
-            let g = GlobalAlloc(GMEM_MOVEABLE, units.len() * 2).map_err(|e| win_err("GlobalAlloc", e))?;
+            let g = GlobalAlloc(GMEM_MOVEABLE, units.len() * 2)
+                .map_err(|e| win_err("GlobalAlloc", e))?;
             let p = GlobalLock(g) as *mut u16;
             if p.is_null() {
                 return Err(Error::other("GlobalLock failed"));
@@ -480,7 +569,8 @@ fn write_clipboard_text(text: &str) -> Result<(), Error> {
             std::ptr::copy_nonoverlapping(units.as_ptr(), p, units.len());
             let _ = GlobalUnlock(g);
             // The clipboard owns the memory once this succeeds.
-            SetClipboardData(CF_UNICODETEXT.0 as u32, Some(HANDLE(g.0))).map_err(|e| win_err("SetClipboardData", e))?;
+            SetClipboardData(CF_UNICODETEXT.0 as u32, Some(HANDLE(g.0)))
+                .map_err(|e| win_err("SetClipboardData", e))?;
             Ok(())
         })()
     };
@@ -499,7 +589,10 @@ fn address_bar(hwnd: HWND) -> Option<String> {
     unsafe {
         let root = a.ElementFromHandle(hwnd).ok()?;
         let cond = a
-            .CreatePropertyCondition(UIA_ControlTypePropertyId, &VARIANT::from(UIA_EditControlTypeId.0))
+            .CreatePropertyCondition(
+                UIA_ControlTypePropertyId,
+                &VARIANT::from(UIA_EditControlTypeId.0),
+            )
             .ok()?;
         let edit = root.FindFirst(TreeScope_Descendants, &cond).ok()?;
         let url = text::address_url(&value_of(&edit)?);
@@ -545,7 +638,11 @@ impl System for WinDesktop {
             }
             let app = app_info(pid);
             // Browsers and editors run several processes: list the app once.
-            if app.name.is_empty() || apps.iter().any(|a| !a.bundle_id.is_empty() && a.bundle_id == app.bundle_id) {
+            if app.name.is_empty()
+                || apps
+                    .iter()
+                    .any(|a| !a.bundle_id.is_empty() && a.bundle_id == app.bundle_id)
+            {
                 continue;
             }
             apps.push(app);
@@ -669,7 +766,9 @@ impl System for WinDesktop {
         if !text::is_browser(&app.bundle_id) {
             return String::new();
         }
-        main_window(pid as u32).and_then(address_bar).unwrap_or_default()
+        main_window(pid as u32)
+            .and_then(address_bar)
+            .unwrap_or_default()
     }
 
     fn browser_pages(&self) -> Result<Vec<BrowserPage>, Error> {
@@ -684,7 +783,11 @@ impl System for WinDesktop {
             if let Some(url) = address_bar(hwnd) {
                 let title = text::page_title(&window_title(hwnd), &app.name);
                 if !pages.iter().any(|p: &BrowserPage| p.url == url) {
-                    pages.push(BrowserPage { app: app.name.clone(), title, url });
+                    pages.push(BrowserPage {
+                        app: app.name.clone(),
+                        title,
+                        url,
+                    });
                 }
             }
         }
@@ -694,20 +797,26 @@ impl System for WinDesktop {
     fn mouse_down(&self) -> bool {
         // GetAsyncKeyState reads the physical buttons: with them swapped,
         // the primary one is the right.
-        let primary = if unsafe { GetSystemMetrics(SM_SWAPBUTTON) } != 0 { VK_RBUTTON } else { VK_LBUTTON };
+        let primary = if unsafe { GetSystemMetrics(SM_SWAPBUTTON) } != 0 {
+            VK_RBUTTON
+        } else {
+            VK_LBUTTON
+        };
         pressed(primary)
     }
 
     fn modifiers_down(&self) -> bool {
-        [VK_CONTROL, VK_MENU, VK_SHIFT, VK_LWIN, VK_RWIN].into_iter().any(pressed)
+        [VK_CONTROL, VK_MENU, VK_SHIFT, VK_LWIN, VK_RWIN]
+            .into_iter()
+            .any(pressed)
     }
 
     fn ocr_image(&self, path: String) -> Result<String, Error> {
         com();
-        crate::ocr::recognize(&path)
+        super::ocr::recognize(&path)
     }
 
     fn screen_capture(&self, path: String) -> Result<(), Error> {
-        crate::capture::select_region(&path)
+        super::capture::select_region(&path)
     }
 }

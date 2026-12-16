@@ -482,12 +482,6 @@ func restartApp() {
 	if err != nil {
 		return
 	}
-	if onWindows {
-		if err := exec.Command(exe).Start(); err == nil {
-			mygo.App.Exit(0)
-		}
-		return
-	}
 	if bundle := appBundlePath(); bundle != "" {
 		// Launch the bundle again once this process is gone.
 		cmd := exec.Command("sh", "-c", "sleep 1; open -n "+shellQuote(bundle))

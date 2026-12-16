@@ -24,8 +24,11 @@ fn engine() -> Result<OcrEngine, Error> {
             }
         }
     }
-    OcrEngine::TryCreateFromUserProfileLanguages()
-        .map_err(|_| Error::other("Windows has no OCR language installed: add English in Settings > Time & language"))
+    OcrEngine::TryCreateFromUserProfileLanguages().map_err(|_| {
+        Error::other(
+            "Windows has no OCR language installed: add English in Settings > Time & language",
+        )
+    })
 }
 
 pub fn recognize(path: &str) -> Result<String, Error> {
@@ -44,12 +47,18 @@ pub fn recognize(path: &str) -> Result<String, Error> {
         .and_then(|op| op.get())
         .map_err(|e| fail("decode the image", e))?;
     if bitmap.BitmapPixelFormat().ok() != Some(BitmapPixelFormat::Bgra8) {
-        bitmap = SoftwareBitmap::Convert(&bitmap, BitmapPixelFormat::Bgra8).map_err(|e| fail("convert the image", e))?;
+        bitmap = SoftwareBitmap::Convert(&bitmap, BitmapPixelFormat::Bgra8)
+            .map_err(|e| fail("convert the image", e))?;
     }
     let max = OcrEngine::MaxImageDimension().unwrap_or(10000) as i32;
-    let (w, h) = (bitmap.PixelWidth().unwrap_or(0), bitmap.PixelHeight().unwrap_or(0));
+    let (w, h) = (
+        bitmap.PixelWidth().unwrap_or(0),
+        bitmap.PixelHeight().unwrap_or(0),
+    );
     if w > max || h > max {
-        return Err(Error::other(format!("the image is {w}x{h}; OCR reads at most {max} pixels a side")));
+        return Err(Error::other(format!(
+            "the image is {w}x{h}; OCR reads at most {max} pixels a side"
+        )));
     }
     let engine = engine()?;
     let result = engine

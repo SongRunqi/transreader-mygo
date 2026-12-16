@@ -12,8 +12,16 @@ pub fn join_lines<I: IntoIterator<Item = String>>(lines: I) -> String {
             continue;
         }
         if !carry.is_empty() {
-            let lower = line.chars().next().map(|c| c.is_lowercase()).unwrap_or(false);
-            line = if lower { format!("{carry}{line}") } else { format!("{carry}-{line}") };
+            let lower = line
+                .chars()
+                .next()
+                .map(|c| c.is_lowercase())
+                .unwrap_or(false);
+            line = if lower {
+                format!("{carry}{line}")
+            } else {
+                format!("{carry}-{line}")
+            };
             carry.clear();
         }
         if line.ends_with('-') && !line.ends_with("--") {
@@ -54,7 +62,15 @@ pub fn address_url(shown: &str) -> String {
 #[allow(dead_code)]
 pub fn page_title(window_title: &str, browser: &str) -> String {
     let mut t = window_title.trim();
-    for suffix in ["Google Chrome", "Microsoft Edge", "Mozilla Firefox", browser, "Brave", "Vivaldi", "Opera"] {
+    for suffix in [
+        "Google Chrome",
+        "Microsoft Edge",
+        "Mozilla Firefox",
+        browser,
+        "Brave",
+        "Vivaldi",
+        "Opera",
+    ] {
         if suffix.is_empty() {
             continue;
         }
@@ -72,8 +88,15 @@ pub fn page_title(window_title: &str, browser: &str) -> String {
 pub fn is_browser(exe: &str) -> bool {
     matches!(
         exe.to_ascii_lowercase().as_str(),
-        "chrome.exe" | "msedge.exe" | "brave.exe" | "vivaldi.exe" | "opera.exe"
-            | "chromium.exe" | "firefox.exe" | "arc.exe" | "thorium.exe"
+        "chrome.exe"
+            | "msedge.exe"
+            | "brave.exe"
+            | "vivaldi.exe"
+            | "opera.exe"
+            | "chromium.exe"
+            | "firefox.exe"
+            | "arc.exe"
+            | "thorium.exe"
     )
 }
 
@@ -89,7 +112,10 @@ mod tests {
 
     #[test]
     fn address_bar_values() {
-        assert_eq!(address_url("github.com/SongRunqi"), "https://github.com/SongRunqi");
+        assert_eq!(
+            address_url("github.com/SongRunqi"),
+            "https://github.com/SongRunqi"
+        );
         assert_eq!(address_url("http://x.org"), "http://x.org");
         assert_eq!(address_url("how to cook rice"), "");
         assert_eq!(address_url("localhost:3000/a"), "https://localhost:3000/a");
