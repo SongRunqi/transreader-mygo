@@ -97,6 +97,10 @@ type app struct {
 	// still needs the keyboard focus.
 	recording     string
 	focusRecorder bool
+	// recordMods are the modifiers held while recording, shown as they are
+	// pressed; settingsTest is the last connection test's outcome.
+	recordMods   ui.Modifiers
+	settingsTest connTest
 
 	// longText is the confirmation a selection over the threshold is waiting
 	// on. A newer selection replaces it, so the prompt never blocks the monitor.
