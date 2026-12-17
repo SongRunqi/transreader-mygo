@@ -1,7 +1,6 @@
 package main
 
 import (
-	"log"
 	"strings"
 	"time"
 
@@ -127,6 +126,9 @@ func (a *app) pointerOnBar() bool {
 // means the reader moved on, as a press beside a menu closes it. It reports
 // whether the press was on the bar.
 func (a *app) barPressed() bool {
+	if a.cardPressed() {
+		return true
+	}
 	if a.currentBar() == nil {
 		return false
 	}
@@ -145,6 +147,7 @@ func (a *app) tickFloatBar(front int) {
 	sel := a.bar
 	shown := a.barShownAt
 	a.mu.Unlock()
+	a.tickResultCard(front)
 	if sel == nil {
 		return
 	}
@@ -240,15 +243,14 @@ func barActionsFor(sel barSelection) []barAction {
 	lookup := barAction{
 		label: "查词", tip: "查词典", icon: lineIconBook,
 		run: func(a *app, _ *ui.Context, sel barSelection) bool {
-			a.lookUpWord(sel.Text, sel.App, sel.URL)
-			a.showWindow()
+			a.openResultCard(sel, true)
 			return false
 		},
 	}
 	translate := barAction{
 		label: "翻译", tip: "翻译选中的文字", icon: lineIconTranslate,
 		run: func(a *app, _ *ui.Context, sel barSelection) bool {
-			a.translateOffered(sel)
+			a.openResultCard(sel, wordRe.MatchString(sel.Text))
 			return false
 		},
 	}
@@ -282,22 +284,6 @@ func barActionsFor(sel barSelection) []barAction {
 		},
 	)
 	return actions
-}
-
-// translateOffered does what selecting the text used to do by itself: a word
-// is looked up, anything longer translated. The reader asked, so a long text
-// is not confirmed again, and the window comes up at once.
-func (a *app) translateOffered(sel barSelection) {
-	if wordRe.MatchString(sel.Text) {
-		log.Printf("bar: word %q from %s", sel.Text, sel.App)
-		a.lookUpWord(sel.Text, sel.App, sel.URL)
-		a.showWindow()
-		return
-	}
-	log.Printf("bar: %d chars from %s", len(sel.Text), sel.App)
-	it := a.enqueue(sel.Text, "selection")
-	a.noteSource(it, sel.App, sel.URL)
-	a.showWindow()
 }
 
 // showCopied shows 已复制 on the bar for a moment, then takes the bar away,

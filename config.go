@@ -76,6 +76,9 @@ type Config struct {
 	// SelectionAction is what a selection the monitor takes does: "bar"
 	// shows the selection bar beside it, "auto" translates it at once.
 	SelectionAction string `json:"selection_action"`
+	// CardGrammarHidden keeps the grammar of the result card folded, as the
+	// reader last left it: some only want the translation there.
+	CardGrammarHidden bool `json:"card_grammar_hidden"`
 
 	// Notification toggles.
 	NotificationsEnabled      bool `json:"notifications_enabled"`
@@ -170,6 +173,7 @@ func (c *Config) save() error {
 	raw["excluded_apps"] = c.ExcludedApps
 	raw["excluded_urls"] = c.ExcludedURLs
 	raw["selection_action"] = c.SelectionAction
+	raw["card_grammar_hidden"] = c.CardGrammarHidden
 	raw["proxy_enabled"] = c.ProxyEnabled
 	raw["proxy_type"] = c.ProxyType
 	raw["proxy_host"] = c.ProxyHost

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -45,6 +46,9 @@ type item struct {
 	Err       string
 	Silent    bool // the user copied instead of translating: show nothing
 	Elapsed   time.Duration
+	// inCard is set when the result card beside the selection shows the item:
+	// the main window then stays where it is until the reader asks for it.
+	inCard bool
 }
 
 // app is the state the window shows.
@@ -120,6 +124,13 @@ type app struct {
 	// the one it presses, -1 for none; barCopied shows 已复制.
 	barHover, barPress int
 	barCopied          bool
+
+	// card is the result of the bar's 查词 or 翻译, shown in the panel cardWin
+	// beside the selection instead of in the main window (see resultcard.go).
+	card    *resultCard
+	cardWin atomic.Pointer[mygo.Window]
+	// cardH is the card's height as its view last measured it, 0 before.
+	cardH int
 }
 
 // longTextPrompt is one selection waiting for a yes on the long-text
@@ -177,6 +188,16 @@ func (a *app) toggleWindow() {
 // to read: a selection is often just a copy, and a window flashing there would
 // be in the way.
 func (a *app) enqueue(text, source string) *item {
+	return a.startTranslation(text, source, false)
+}
+
+// enqueueInCard translates a selection for the result card: the item joins
+// the results as any translation does, but the window does not come up for it.
+func (a *app) enqueueInCard(text string) *item {
+	return a.startTranslation(text, "selection", true)
+}
+
+func (a *app) startTranslation(text, source string, inCard bool) *item {
 	it := &item{
 		ID:      time.Now().UnixNano(),
 		Kind:    kindTranslation,
@@ -184,6 +205,7 @@ func (a *app) enqueue(text, source string) *item {
 		Source:  source,
 		Started: time.Now(),
 		Status:  "loading",
+		inCard:  inCard,
 	}
 	a.prepend(it)
 	if source != "selection" {
@@ -220,7 +242,7 @@ func (a *app) run(it *item) {
 		a.mu.Unlock()
 	}()
 
-	shown := it.Source != "selection"
+	shown := it.Source != "selection" || it.inCard
 	handle := func(u StreamUpdate) {
 		a.mu.Lock()
 		if u.Final != nil {
@@ -302,6 +324,16 @@ func (a *app) run(it *item) {
 
 // lookUpWord looks a word up and shows it at the top of the results.
 func (a *app) lookUpWord(word, appName, url string) *item {
+	return a.startLookup(word, appName, url, false)
+}
+
+// lookUpWordInCard looks a word up for the result card, leaving the window
+// where it is.
+func (a *app) lookUpWordInCard(word, appName, url string) *item {
+	return a.startLookup(word, appName, url, true)
+}
+
+func (a *app) startLookup(word, appName, url string, inCard bool) *item {
 	it := &item{
 		ID:        time.Now().UnixNano(),
 		Kind:      kindWord,
@@ -311,6 +343,7 @@ func (a *app) lookUpWord(word, appName, url string) *item {
 		SourceURL: url,
 		Started:   time.Now(),
 		Status:    "loading",
+		inCard:    inCard,
 	}
 	a.prepend(it)
 	a.refresh()
@@ -329,8 +362,11 @@ func (a *app) lookUpWord(word, appName, url string) *item {
 		}
 		a.mu.Unlock()
 		// The lookup has no streaming text to show while it runs, so the
-		// window comes up once its card is ready to read.
-		a.showWindow()
+		// window comes up once its card is ready to read — unless the result
+		// card beside the selection shows it.
+		if !inCard {
+			a.showWindow()
+		}
 		if result.Error == "" && a.store != nil {
 			_ = a.store.saveWordLookup(it.Started, result, appName, url)
 		}
@@ -389,6 +425,9 @@ func (a *app) askLongText(text, appName, url string) {
 func (a *app) refresh() {
 	if a.win != nil {
 		a.win.Invalidate()
+	}
+	if w := a.cardWin.Load(); w != nil && !w.IsDestroyed() {
+		w.Invalidate()
 	}
 }
 
