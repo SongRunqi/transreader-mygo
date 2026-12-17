@@ -1,0 +1,559 @@
+package main
+
+import (
+	"fmt"
+	"log"
+	"math"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
+)
+
+// The result card is where the bar's 查词 and 翻译 show their answer: a panel
+// beside the selection, as picked on the sample page, so the reader keeps
+// reading where they were instead of the main window coming up over it. The
+// item it shows is in the main window's list as well, and 在主窗口展开 brings
+// that window up with it at the top, where it can be asked about.
+
+// resultCard is what the card shows: the selection it answers and the item
+// that holds the answer.
+type resultCard struct {
+	Sel  barSelection
+	Item *item
+	// Word is a lookup rather than a translation.
+	Word bool
+	// copied shows 已复制 on the copy button for a moment.
+	copied bool
+}
+
+const (
+	// The card's size, in points: a word's card is narrower than a
+	// sentence's. Its height follows what it shows, up to cardMaxH, with the
+	// body scrolling past cardBodyMax.
+	cardWordW   = 340
+	cardTextW   = 460
+	cardMaxH    = 560
+	cardBodyMax = 400
+	// cardStartH is the height the card opens at, before it has measured what
+	// it shows.
+	cardStartH = 120
+	cardPad    = 16
+	// cardCopiedFor is how long 已复制 shows.
+	cardCopiedFor = 1200 * time.Millisecond
+)
+
+// openResultCard answers a selection from the bar in the card beside it: a
+// word is looked up, anything else translated. The main window stays where it
+// is.
+func (a *app) openResultCard(sel barSelection, word bool) {
+	var it *item
+	if word {
+		log.Printf("card: word %q from %s", sel.Text, sel.App)
+		it = a.lookUpWordInCard(sel.Text, sel.App, sel.URL)
+	} else {
+		log.Printf("card: %d chars from %s", len(sel.Text), sel.App)
+		it = a.enqueueInCard(sel.Text)
+		a.noteSource(it, sel.App, sel.URL)
+	}
+	a.mu.Lock()
+	a.card = &resultCard{Sel: sel, Item: it, Word: word}
+	a.cardH = 0
+	a.mu.Unlock()
+	a.placeResultCard()
+}
+
+// currentCard is what the card shows, or nil.
+func (a *app) currentCard() *resultCard {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.card
+}
+
+// closeResultCard takes the card away. The item stays in the main window's
+// list.
+func (a *app) closeResultCard() {
+	a.mu.Lock()
+	had := a.card != nil
+	a.card = nil
+	a.mu.Unlock()
+	if w := a.cardWin.Load(); had && w != nil && !w.IsDestroyed() {
+		w.Hide()
+	}
+}
+
+// cardWidth is the card's width for what it shows.
+func cardWidth(card *resultCard) int {
+	if card.Word {
+		return cardWordW
+	}
+	return cardTextW
+}
+
+// cardHeight is the card's height for what it measured, kept on the screen.
+func cardHeight(measured int, area mygo.Rectangle) int {
+	h := measured
+	if h <= 0 {
+		h = cardStartH
+	}
+	if h > cardMaxH {
+		h = cardMaxH
+	}
+	if max := area.Height - 8; max > 0 && h > max {
+		h = max
+	}
+	return h
+}
+
+// cardOrigin is where the card goes for a selection: where the bar was, at
+// the bottom right of where the selection ends, clear of that line, or over
+// it when there is no room under it, kept within the work area.
+func cardOrigin(sel barSelection, at mygo.Point, w, h int, area mygo.Rectangle) (x, y int) {
+	x, y, above := barOrigin(sel, at, w, h)
+	if y+h > area.Y+area.Height {
+		y = above
+	}
+	x = clampInt(x, area.X+4, area.X+area.Width-w-4)
+	y = clampInt(y, area.Y+4, area.Y+area.Height-h-4)
+	return x, y
+}
+
+// placeResultCard shows the card beside the selection, making its panel the
+// first time. It does nothing until the app runs.
+func (a *app) placeResultCard() {
+	if a.win == nil {
+		return
+	}
+	mygo.App.WhenReady(func() {
+		a.mu.Lock()
+		card := a.card
+		measured := a.cardH
+		a.mu.Unlock()
+		if card == nil {
+			return // closed before it showed
+		}
+		at := card.Sel.At
+		if !card.Sel.HasPoint {
+			at = mygo.Screen.CursorScreenPoint()
+		}
+		area := mygo.Screen.DisplayNearestPoint(at).WorkArea
+		w := cardWidth(card)
+		h := cardHeight(measured, area)
+		x, y := cardOrigin(card.Sel, at, w, h, area)
+
+		win := a.cardWin.Load()
+		if win == nil || win.IsDestroyed() {
+			win = mygo.NewWindow(mygo.WindowOptions{
+				Title:           "TransReader 结果",
+				Width:           w,
+				Height:          h,
+				X:               x,
+				Y:               y,
+				Hidden:          true,
+				Panel:           true,
+				AlwaysOnTop:     true,
+				Frameless:       true,
+				CornerRadius:    12,
+				DisableResize:   true,
+				DisableMinimize: true,
+				DisableMaximize: true,
+				BackgroundColor: "light-dark(#FAF9F7, #1C1B19)",
+				Content:         ui.View(a.resultCardView),
+			})
+			win.OnClose(func(e *mygo.CloseEvent) {
+				a.mu.Lock()
+				quitting := a.quitting
+				a.mu.Unlock()
+				if quitting {
+					return
+				}
+				e.PreventDefault()
+				a.closeResultCard()
+			})
+			a.cardWin.Store(win)
+		}
+		win.SetSize(w, h)
+		win.SetPosition(x, y)
+		// Inactive, as the bar is: the app the text is in keeps the keyboard
+		// and its selection.
+		win.ShowInactive()
+		win.Invalidate()
+	})
+}
+
+// fitResultCard sizes the card to the height its view measured, when that
+// changed: the answer streams in, a section folds.
+func (a *app) fitResultCard(h int) {
+	a.mu.Lock()
+	if a.card == nil || absInt(h-a.cardH) <= 1 {
+		a.mu.Unlock()
+		return
+	}
+	a.cardH = h
+	a.mu.Unlock()
+	if a.cardWin.Load() == nil {
+		return
+	}
+	a.placeResultCard()
+}
+
+// pointerOnCard reports whether the pointer is over the card.
+func (a *app) pointerOnCard() bool {
+	win := a.cardWin.Load()
+	if win == nil || win.IsDestroyed() || !win.IsVisible() {
+		return false
+	}
+	p, ok := a.cursorPoint()
+	if !ok {
+		return false
+	}
+	b := win.Bounds()
+	return p.X >= b.X && p.X < b.X+b.Width && p.Y >= b.Y && p.Y < b.Y+b.Height
+}
+
+// cardPressed is the mouse going down anywhere while the card shows: a press
+// away from it closes it, as a press beside a popover does. It reports whether
+// the press was on the card.
+func (a *app) cardPressed() bool {
+	if a.currentCard() == nil {
+		return false
+	}
+	if a.pointerOnCard() {
+		return true
+	}
+	a.closeResultCard()
+	return false
+}
+
+// tickResultCard runs with each poll of the monitor: the card goes when
+// another app comes to the front.
+func (a *app) tickResultCard(front int) {
+	card := a.currentCard()
+	if card == nil {
+		return
+	}
+	if front != 0 && card.Sel.PID != 0 && front != card.Sel.PID && front != os.Getpid() {
+		a.closeResultCard()
+	}
+}
+
+// resultCardView draws the card: a head with what it is and a close mark, the
+// answer, and the actions under it.
+func (a *app) resultCardView(c *ui.Context) {
+	pal := paletteFor(a.dark(c))
+	a.mu.Lock()
+	card := a.card
+	var copied bool
+	if card != nil {
+		copied = card.copied
+	}
+	a.mu.Unlock()
+
+	// The tree's pieces explain themselves on a double click in the main
+	// window; here they would explain whatever the main window drew last.
+	a.drawItem, a.drawSentence = nil, nil
+
+	ui.Column(c).Fill().Children(func() {
+		if card == nil {
+			return
+		}
+		inner := ui.Column(c).Shrink(0).Padding(14, cardPad, 12, cardPad)
+		inner.Children(func() {
+			if card.Word {
+				a.cardWordBody(c, pal, card)
+			} else {
+				a.cardTextBody(c, pal, card)
+			}
+			a.cardFooter(c, pal, card, copied)
+		})
+		if b := inner.Bounds(); b.H > 0 {
+			a.fitResultCard(int(math.Ceil(float64(b.H))))
+		}
+	})
+}
+
+// cardClose is the card's close mark.
+func (a *app) cardClose(c *ui.Context, pal palette) {
+	if iconButton(c, pal, iconX, "关闭", pal.muted) {
+		a.closeResultCard()
+	}
+}
+
+// cardWordBody is a looked-up word: the head the main window's card has, and
+// its meanings scrolling under it.
+func (a *app) cardWordBody(c *ui.Context, pal palette, card *resultCard) {
+	it := card.Item
+	s := wordPopSizes
+	if it.Word == nil || it.Status == "loading" {
+		ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
+			ui.Text(c, card.Sel.Text).Font(fontSerif).FontSize(s.word).FontWeight(600).TextColor(pal.text)
+			ui.Spacer(c)
+			a.cardClose(c, pal)
+		})
+		ui.Row(c).AlignItems(ui.Center).Gap(8).Margin(10, 0, 4, 0).Children(func() {
+			spinnerRing(c, pal)
+			ui.Text(c, "查询中…").FontSize(12).TextColor(pal.muted)
+		})
+		return
+	}
+	w := it.Word
+	if w.Error != "" {
+		ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
+			ui.Text(c, card.Sel.Text).Font(fontSerif).FontSize(s.word).FontWeight(600).TextColor(pal.text)
+			ui.Spacer(c)
+			a.cardClose(c, pal)
+		})
+		ui.Text(c, w.Error).FontSize(12).LineHeight(1.5).TextColor(pal.orange).Margin(8, 0, 0, 0).Selectable()
+		return
+	}
+	ui.Row(c).AlignItems(ui.Center).Children(func() {
+		ui.Column(c).Grow(1).Children(func() {
+			a.wordEntryHeader(c, pal, w, card.Sel.Text, s, 0)
+		})
+		a.cardClose(c, pal)
+	})
+	ui.Scroll(c).ScrollbarInsets(6, 2, 6, 0).MaxHeight(cardBodyMax).Margin(6, 0, 0, 0).Children(func() {
+		ui.Column(c).Padding(0, scrollbarWidth, 0, 0).Children(func() {
+			a.wordEntryBody(c, pal, w, s, true)
+		})
+	})
+}
+
+// cardTextBody is a translation: the Chinese as it streams, and under each
+// finished sentence its grammar, folded or not as the reader last left it.
+func (a *app) cardTextBody(c *ui.Context, pal palette, card *resultCard) {
+	it := card.Item
+	a.mu.Lock()
+	parts := append([]*cardPart(nil), it.cards...)
+	status, errText := it.Status, it.Err
+	grammarHidden := a.cfg.CardGrammarHidden
+	a.mu.Unlock()
+
+	ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
+		ui.Text(c, "译文").FontSize(12).FontWeight(600).TextColor(pal.muted)
+		switch status {
+		case "loading":
+			spinnerRing(c, pal)
+			ui.Text(c, "翻译中…").FontSize(11).TextColor(pal.muted.Alpha(0.8))
+		case "error":
+			ui.Text(c, "没有译出来").FontSize(11).TextColor(pal.orange)
+		}
+		ui.Spacer(c)
+		a.cardClose(c, pal)
+	})
+
+	ui.Scroll(c).ScrollbarInsets(6, 2, 6, 0).MaxHeight(cardBodyMax).Margin(8, 0, 0, 0).Children(func() {
+		ui.Column(c).Padding(0, scrollbarWidth, 0, 0).Children(func() {
+			if len(parts) == 0 && status == "loading" {
+				ui.Text(c, card.Sel.Text).FontSize(12).LineHeight(1.6).TextColor(pal.muted.Alpha(0.7))
+			}
+			for i, part := range parts {
+				a.cardSentence(c, pal, it, part, i, len(parts) > 1, grammarHidden)
+			}
+			if status == "error" && errText != "" {
+				ui.Column(c).Padding(8, 12).Radius(10).Margin(6, 0, 0, 0).
+					Background(pal.orange.Alpha(0.08)).
+					Children(func() {
+						ui.Text(c, errText).FontSize(12).LineHeight(1.5).
+							TextColor(pal.orange).Selectable()
+					})
+			}
+		})
+	})
+}
+
+// cardSentence is one sentence of a translation in the card. When the text
+// has more than one sentence, each shows its English, quietly, above its
+// Chinese, so the reader can tell which is which.
+func (a *app) cardSentence(c *ui.Context, pal palette, it *item, part *cardPart, index int, several, grammarHidden bool) {
+	s := &part.s
+	ui.Column(c).Margin(0, 0, 10, 0).Children(func() {
+		if several && s.EN != "" {
+			ui.Text(c, s.EN).FontSize(12).LineHeight(1.6).TextColor(pal.muted.Alpha(0.75)).Selectable()
+		}
+		if s.ZH != "" {
+			ui.Text(c, s.ZH).FontSize(15).LineHeight(1.7).TextColor(pal.text).Selectable()
+		}
+		if !part.done {
+			return
+		}
+		if len(s.Analysis.Chunks) == 0 && s.Structure == "" && strings.TrimSpace(s.Tip) == "" {
+			return
+		}
+		a.cardGrammar(c, pal, it, s, index, grammarHidden)
+	})
+}
+
+// cardGrammar is a sentence's grammar in the card: a line that folds it, the
+// sentence with each part underlined in its role's colour, the structure and
+// tense, the tree the main window draws, and the tip.
+func (a *app) cardGrammar(c *ui.Context, pal palette, it *item, s *Sentence, index int, hidden bool) {
+	head := ui.Row(c).AlignItems(ui.Center).Gap(6).Margin(10, 0, 0, 0).
+		Padding(4, 0).Cursor(ui.CursorPointer)
+	head.Children(func() {
+		icon := iconChevronDown
+		if hidden {
+			icon = iconChevronRight
+		}
+		ui.Icon(c, icon).FontSize(10).TextColor(pal.muted)
+		ui.Text(c, "语法结构").FontSize(12).FontWeight(600).TextColor(pal.muted)
+		ui.Box(c).Height(1).Grow(1).Background(pal.border)
+	})
+	tip := "收起语法结构"
+	if hidden {
+		tip = "展开语法结构"
+	}
+	head.Label(tip).Tooltip(tip)
+	if head.Clicked() {
+		a.setCardGrammarHidden(!hidden)
+		hidden = !hidden
+	}
+	if hidden {
+		return
+	}
+	ui.Column(c).Margin(6, 0, 0, 0).Children(func() {
+		if spans := roleUnderlined(pal, s.Analysis.Chunks); len(spans) > 0 {
+			ui.RichText(c, spans...).LineHeight(1.9)
+		}
+		metaTags(c, pal, s)
+		a.treeBlock(c, pal, s.Analysis.Chunks, fmt.Sprintf("card-%d-%d", it.ID, index), 0)
+		tipBox(c, pal, s.Tip)
+	})
+}
+
+// setCardGrammarHidden folds or opens the grammar in every card from now on,
+// and keeps the choice.
+func (a *app) setCardGrammarHidden(hidden bool) {
+	a.mu.Lock()
+	a.cfg.CardGrammarHidden = hidden
+	a.mu.Unlock()
+	go func() {
+		if err := a.cfg.save(); err != nil {
+			log.Printf("card: save config: %v", err)
+		}
+	}()
+	if w := a.cardWin.Load(); w != nil && !w.IsDestroyed() {
+		w.Invalidate()
+	}
+}
+
+// roleUnderlined is the sentence again, each top-level part underlined in its
+// role's colour, so its shape shows at a glance.
+func roleUnderlined(pal palette, chunks []Chunk) []ui.Span {
+	spans := make([]ui.Span, 0, 2*len(chunks))
+	for _, ch := range chunks {
+		text := chunkText(ch)
+		if text == "" {
+			continue
+		}
+		if len(spans) > 0 && !isPunctOnly(text) {
+			spans = append(spans, ui.Span{Text: " ", Size: 14})
+		}
+		span := ui.Span{Text: text, Size: 14, Color: pal.text}
+		if col, ok := pal.roleColor(ch.Role); ok {
+			span.Underline = true
+			span.DecorationColor = col
+			span.DecorationThickness = 2
+			span.UnderlineOffset = 3
+		}
+		spans = append(spans, span)
+	}
+	return spans
+}
+
+// chunkText is a chunk's English, or its children's when it has none of its
+// own.
+func chunkText(ch Chunk) string {
+	if t := strings.TrimSpace(ch.EN); t != "" {
+		return t
+	}
+	parts := make([]string, 0, len(ch.Children))
+	for _, k := range ch.Children {
+		if t := chunkText(k); t != "" {
+			parts = append(parts, t)
+		}
+	}
+	return strings.Join(parts, " ")
+}
+
+// cardFooter is what the card's answer can be taken on to.
+func (a *app) cardFooter(c *ui.Context, pal palette, card *resultCard, copied bool) {
+	ui.Row(c).AlignItems(ui.Center).Gap(6).Margin(10, 0, 0, 0).Children(func() {
+		if !card.Word {
+			label := "复制译文"
+			if copied {
+				label = "已复制"
+			}
+			if cardButton(c, pal, label, false) {
+				a.copyCardTranslation(c, card)
+			}
+		}
+		if cardButton(c, pal, "朗读原文", false) {
+			a.pronounce(wordResult{Word: card.Sel.Text})
+		}
+		ui.Spacer(c)
+		label := "在主窗口展开"
+		if !card.Word {
+			label = "在主窗口展开，可问 AI"
+		}
+		if cardButton(c, pal, label, true) {
+			a.closeResultCard()
+			a.focusWindow()
+		}
+	})
+}
+
+// cardButton is one of the card's text buttons; the main one is filled.
+func cardButton(c *ui.Context, pal palette, label string, main bool) bool {
+	el := ui.Row(c).AlignItems(ui.Center).Padding(4, 10).Radius(6).Cursor(ui.CursorPointer)
+	fg := pal.muted
+	switch {
+	case main:
+		el.Background(pal.primary.Alpha(0.12))
+		fg = pal.primary
+		if el.Hovered() {
+			el.Background(pal.primary.Alpha(0.2))
+		}
+	case el.Hovered():
+		el.Background(pal.text.Alpha(0.06))
+	}
+	el.Children(func() {
+		ui.Text(c, label).FontSize(12).TextColor(fg)
+	})
+	el.Label(label)
+	return el.Clicked()
+}
+
+// copyCardTranslation copies the Chinese of the card's translation, and shows
+// 已复制 for a moment.
+func (a *app) copyCardTranslation(c *ui.Context, card *resultCard) {
+	a.mu.Lock()
+	var zh []string
+	for _, part := range card.Item.cards {
+		if t := strings.TrimSpace(part.s.ZH); t != "" {
+			zh = append(zh, t)
+		}
+	}
+	text := strings.Join(zh, "\n")
+	if text != "" {
+		card.copied = true
+	}
+	a.mu.Unlock()
+	if text == "" {
+		return
+	}
+	if a.monitor != nil {
+		a.monitor.noteOwnCopy(text)
+	}
+	c.Services().WriteClipboard(text)
+	time.AfterFunc(cardCopiedFor, func() {
+		a.mu.Lock()
+		card.copied = false
+		a.mu.Unlock()
+		if w := a.cardWin.Load(); w != nil && !w.IsDestroyed() {
+			w.Invalidate()
+		}
+	})
+}
