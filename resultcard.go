@@ -64,6 +64,9 @@ func (a *app) openResultCard(sel barSelection, word bool) {
 	a.mu.Lock()
 	a.card = &resultCard{Sel: sel, Item: it, Word: word}
 	a.cardH = 0
+	if !word {
+		a.cardH = cardEstimateH(sel.Text)
+	}
 	a.cardScroll = ui.ScrollState{}
 	a.mu.Unlock()
 	a.placeResultCard()
@@ -82,9 +85,27 @@ func (a *app) closeResultCard() {
 	a.mu.Lock()
 	had := a.card != nil
 	a.card = nil
+	a.dropCardPicksLocked()
 	a.mu.Unlock()
 	if w := a.cardWin.Load(); had && w != nil && !w.IsDestroyed() {
 		w.Hide()
+	}
+}
+
+// dropCardPicksLocked lets go of what the card's words held: a pick, a
+// looked-up word, a question. They go with the card.
+func (a *app) dropCardPicksLocked() {
+	if a.selection != nil && a.selection.Card {
+		a.selection = nil
+	}
+	if a.wordPop != nil && a.wordPop.Card {
+		a.wordPop = nil
+	}
+	if a.explain != nil && a.explain.Card {
+		a.explain = nil
+	}
+	if a.wordDrag.card {
+		a.wordDrag = wordDrag{}
 	}
 }
 
@@ -297,6 +318,8 @@ func (a *app) resultCardView(c *ui.Context) {
 	// The tree's pieces explain themselves on a double click in the main
 	// window; here they would explain whatever the main window drew last.
 	a.drawItem, a.drawSentence = nil, nil
+	a.drawingCard = true
+	defer func() { a.drawingCard = false }()
 
 	ui.Column(c).Fill().Children(func() {
 		if card == nil {
@@ -311,9 +334,21 @@ func (a *app) resultCardView(c *ui.Context) {
 			}
 			a.cardFooter(c, pal, card, copied)
 		})
-		if b := inner.Bounds(); b.H > 0 {
-			a.fitResultCard(int(math.Ceil(float64(b.H))))
+		// The card takes the height its content measured. What an element
+		// measured shows only in the next frame, so when this frame laid
+		// the content out at another height than the last one — a line
+		// streamed in, the translation ended or failed, a section folded —
+		// it asks for that frame at once rather than waiting for the
+		// pointer to move.
+		last := inner.Bounds().H
+		if last > 0 {
+			a.fitResultCard(int(math.Ceil(float64(last))))
 		}
+		inner.Draw(func(_ *ui.Painter, r ui.Rect) {
+			if math.Abs(float64(r.H-last)) > 0.5 {
+				c.Invalidate()
+			}
+		})
 	})
 }
 
@@ -362,63 +397,136 @@ func (a *app) cardWordBody(c *ui.Context, pal palette, card *resultCard) {
 	})
 }
 
-// cardTextBody draws a translation as it streams: the selection, grey, until
-// the first Chinese arrives, then each sentence's Chinese as it is written and
-// its grammar a piece at a time after it.
+// cardTextBody draws a translation as it streams. Every sentence of the
+// selection shows from the start, its English small and grey with a bar
+// where its Chinese will be, so the card has the shape it ends with; each
+// Chinese then takes its bar's place, and the grammar comes in under it.
 func (a *app) cardTextBody(c *ui.Context, pal palette, card *resultCard) {
 	it := card.Item
 	a.mu.Lock()
 	parts := snapshotParts(it.cards)
-	status, errText := it.Status, it.Err
+	// The sentences the card's words pick from and ask about are the item's
+	// own, which stay put; what the card draws is the copy above.
+	ids := make([]*Sentence, len(it.cards))
+	for i, part := range it.cards {
+		ids[i] = &part.s
+	}
+	status, errText, retrying := it.Status, it.Err, it.retrying
 	grammarHidden := a.cfg.CardGrammarHidden
+	treeOpen := a.cfg.CardTreeExpanded
 	a.mu.Unlock()
 
-	// The model writes each sentence's English before its Chinese; showing
-	// nothing while it does reads as a stall, so the card says what it waits
-	// for.
-	hasZH, writingZH := false, true
+	sources := cardSourceSentences(card.Sel.Text)
+	total := len(sources)
+	if len(parts) > total {
+		total = len(parts)
+	}
+	done := 0
 	for _, part := range parts {
-		if part.s.ZH != "" {
-			hasZH = true
+		if part.done {
+			done++
 		}
 	}
-	if n := len(parts); n > 0 && parts[n-1].s.ZH != "" && !parts[n-1].done {
-		// The sentence being written has its Chinese; what streams now is
-		// its grammar.
-		writingZH = false
-	}
-	several := len(parts) > 1 || len(splitSourceSentences(card.Sel.Text)) > 1
-
-	ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-		ui.Text(c, "译文").FontSize(12).FontWeight(600).TextColor(pal.muted)
-		if status == "loading" {
-			label := "翻译中…"
-			if !writingZH {
-				label = "分析语法…"
-			}
-			spinnerRing(c, pal)
-			ui.Text(c, label).FontSize(11).TextColor(pal.muted.Alpha(0.8))
-		}
-		ui.Spacer(c)
-		a.cardClose(c, pal)
-	})
+	a.cardStatusRow(c, pal, status, retrying, done, total)
 
 	a.cardBody(c, pal, 8, func() {
-		if !hasZH && status == "loading" && !several {
-			ui.Text(c, card.Sel.Text).FontSize(12).LineHeight(1.6).TextColor(pal.muted.Alpha(0.7))
-		}
-		for i := range parts {
-			a.cardSentence(c, pal, it, &parts[i], i, several, grammarHidden)
+		for j := 0; j < total; j++ {
+			var part *cardPart
+			var id *Sentence
+			if j < len(parts) {
+				part, id = &parts[j], ids[j]
+			}
+			// The selection's own sentence until the model's is final, so the
+			// English does not rewrite itself while the model repeats it.
+			en := ""
+			switch {
+			case part != nil && part.done:
+				en = part.s.EN
+			case j < len(sources) && len(sources) >= len(parts):
+				en = sources[j]
+			case part != nil:
+				en = part.s.EN
+			}
+			a.cardSentence(c, pal, it, part, id, en, j, status, grammarHidden, treeOpen)
 		}
 		if status == "error" && errText != "" {
-			ui.Column(c).Padding(8, 12).Radius(10).Margin(6, 0, 0, 0).
+			msg := "翻译失败：" + errText
+			if errText == connDroppedMsg {
+				msg = errText
+			}
+			ui.Column(c).Padding(8, 12).Radius(10).Margin(2, 0, 0, 0).
 				Background(pal.orange.Alpha(0.08)).
 				Children(func() {
-					ui.Text(c, "翻译失败："+errText).FontSize(12).LineHeight(1.5).
+					ui.Text(c, msg).FontSize(12).LineHeight(1.5).
 						TextColor(pal.orange).Selectable()
 				})
 		}
 	})
+}
+
+// cardStatusRow is the card's head: what it is, how far the translation has
+// got, and the close mark. The row keeps its height whatever it says, and
+// the progress fades out when the translation ends rather than taking the
+// row's shape with it.
+func (a *app) cardStatusRow(c *ui.Context, pal palette, status string, retrying bool, done, total int) {
+	ui.Row(c).AlignItems(ui.Center).Gap(8).Height(28).Children(func() {
+		ui.Text(c, "译文").FontSize(12).FontWeight(600).TextColor(pal.muted)
+		if status == "loading" {
+			label, col := "翻译中…", pal.muted.Alpha(0.8)
+			if total > 1 {
+				label = fmt.Sprintf("翻译中 · 第 %d/%d 句", min(done+1, total), total)
+			}
+			if retrying {
+				label, col = "连接断开，正在重试…", pal.orange
+			}
+			progress := ui.Row(c.Key("card-progress")).AlignItems(ui.Center).Gap(6).Shrink(0)
+			progress.Transition(ui.ElementTransition{
+				Duration: 300 * time.Millisecond,
+				Exit:     &ui.Motion{Opacity: 0},
+			})
+			progress.Children(func() {
+				spinnerRing(c, pal)
+				ui.Text(c, label).FontSize(11).TextColor(col).Shrink(0)
+			})
+		}
+		ui.Spacer(c)
+		a.cardClose(c, pal)
+	})
+}
+
+// cardSourceSentences is the selection cut into its sentences, each keeping
+// its stop, for the card to list before the model writes them back.
+func cardSourceSentences(text string) []string {
+	rs := []rune(strings.Join(strings.Fields(text), " "))
+	var out []string
+	start := 0
+	for i := 0; i+1 < len(rs); i++ {
+		if (rs[i] == '.' || rs[i] == '?' || rs[i] == '!') && rs[i+1] == ' ' {
+			if t := strings.TrimSpace(string(rs[start : i+1])); t != "" {
+				out = append(out, t)
+			}
+			start = i + 1
+		}
+	}
+	if t := strings.TrimSpace(string(rs[start:])); t != "" {
+		out = append(out, t)
+	}
+	return out
+}
+
+// cardEstimateH is about how tall a translation's card will be before it
+// has drawn: its sentences in small grey lines, each with a bar for its
+// Chinese, under the head and over the buttons. The first frame measures
+// the real height; this only keeps the card from opening short and
+// jumping to it.
+func cardEstimateH(text string) int {
+	const charsPerLine = 62
+	h := 14 + 28 + 8 + 12 + 44 // padding, head, gap, padding, buttons
+	for _, s := range cardSourceSentences(text) {
+		lines := (len([]rune(s)) + charsPerLine - 1) / charsPerLine
+		h += lines*22 + 30 + 14 // English, the bar for the Chinese, the gap
+	}
+	return min(h, cardBodyMax+110)
 }
 
 // snapshotParts copies the sentences the card draws, taken under a.mu: the
@@ -447,28 +555,243 @@ func cloneChunks(chunks []Chunk) []Chunk {
 	return out
 }
 
-// cardSentence draws one sentence: its English, grey, when the card shows
-// several, its Chinese, and its grammar as far as it has been written.
-func (a *app) cardSentence(c *ui.Context, pal palette, it *item, part *cardPart, index int, several, grammarHidden bool) {
-	s := &part.s
-	ui.Column(c).Margin(0, 0, 10, 0).Children(func() {
-		if several && s.EN != "" {
-			ui.Text(c, s.EN).FontSize(12).LineHeight(1.6).TextColor(pal.muted.Alpha(0.75)).Selectable()
+// cardSentence draws one sentence: its English word by word, what was
+// looked up or picked in it, its Chinese or the bar that holds its place, and
+// its grammar as far as it has been written. part is nil for a sentence the
+// model has not reached.
+func (a *app) cardSentence(c *ui.Context, pal palette, it *item, part *cardPart, id *Sentence, en string, index int, status string, grammarHidden, treeOpen bool) {
+	ui.Column(c).Margin(0, 0, 14, 0).Children(func() {
+		if en != "" {
+			a.cardWords(c, pal, it, id, en, index)
 		}
-		if s.ZH != "" {
-			ui.Text(c, s.ZH).FontSize(15).LineHeight(1.7).TextColor(pal.text).Selectable()
+		a.cardWordLookup(c, pal, it, index, en)
+		a.cardPhraseBar(c, pal, id)
+		a.cardExplain(c, pal, id)
+		zh := ""
+		if part != nil {
+			zh = part.s.ZH
 		}
+		switch {
+		case zh != "":
+			ui.Text(c, zh).FontSize(15).LineHeight(1.7).TextColor(pal.text).Selectable().Margin(4, 0, 0, 0)
+		case status == "loading":
+			cardSkeleton(c, pal)
+		}
+		if part == nil {
+			return
+		}
+		s := &part.s
 		if len(s.Analysis.Chunks) == 0 && s.Structure == "" && strings.TrimSpace(s.Tip) == "" {
 			return
 		}
-		a.cardGrammar(c, pal, it, s, index, grammarHidden)
+		a.cardGrammar(c, pal, it, s, index, grammarHidden, treeOpen)
+	})
+}
+
+// cardSkeleton holds the place of a Chinese line still to come, one line
+// tall, so the card does not grow when it arrives.
+func cardSkeleton(c *ui.Context, pal palette) {
+	bar := ui.Box(c).Height(14).Width(260).Radius(4).Margin(10, 0, 6, 0)
+	t := bar.Loop("pulse", 1200*time.Millisecond, ui.Linear)
+	bar.Background(pal.border.Alpha(0.55 + 0.45*float32(math.Abs(math.Cos(float64(t)*math.Pi)))))
+}
+
+// cardWords draws a sentence's English as words, as the main window does:
+// each lights up under the pointer and looks itself up when clicked, and a
+// drag across several picks them out for the bar under the sentence. id is
+// the sentence they belong to, nil before the model has reached it: its
+// words can be looked up then but not yet picked.
+func (a *app) cardWords(c *ui.Context, pal palette, it *item, id *Sentence, en string, index int) {
+	tokens := wordTokens(en)
+	boxes := make([]ui.Rect, len(tokens))
+	pressed := false
+	ptrX, ptrY := float32(0), float32(0)
+	sel := a.currentSelection()
+	if sel != nil && !sel.Card {
+		sel = nil
+	}
+	ui.Row(c).Wrap().GapX(2.5).GapY(0).AlignItems(ui.Baseline).Children(func() {
+		for i, token := range tokens {
+			w := ui.Text(c, token.text).FontSize(13).LineHeight(1.65).
+				TextColor(pal.muted).Radius(3).Padding(0, 1)
+			if !token.word {
+				continue
+			}
+			boxes[i] = w.Bounds()
+			if w.Pressed() {
+				pressed = true
+			}
+			if w.Pressed() || (id != nil && a.wordDrag.active && a.wordDrag.card && a.wordDrag.sent == id && i == a.wordDrag.from) {
+				px, py, _ := w.PointerPosition()
+				ptrX, ptrY = boxes[i].X+px, boxes[i].Y+py
+			}
+			switch {
+			case id != nil && (a.wordDrag.lights(id, true, i) || sel.covers(id, i)):
+				w.Background(pal.primary.Alpha(0.22)).TextColor(pal.text)
+			case w.Hovered():
+				w.Background(pal.primary.Alpha(0.14)).TextColor(pal.text)
+			}
+			w.Cursor(ui.CursorPointer)
+			if word := cleanWord(token.text); word != "" && w.Clicked() {
+				a.openWordPopup(word, it, index, i, it.SourceApp, it.SourceURL)
+			}
+		}
+	})
+	hovered := -1
+	for i, b := range boxes {
+		if b.W > 0 && b.Contains(ptrX, ptrY) {
+			hovered = i
+			break
+		}
+	}
+	a.trackWordDrag(it, id, index, tokens, pressed, hovered)
+}
+
+// cardWordLookup is a word clicked in the sentence, looked up in place under
+// it: the card is too small for the main window's popup to hang beside it.
+func (a *app) cardWordLookup(c *ui.Context, pal palette, it *item, index int, contextText string) {
+	a.mu.Lock()
+	pop := a.wordPop
+	ok := pop != nil && pop.Card && pop.Item == it && pop.Sentence == index
+	var loading bool
+	var errText string
+	var res wordResult
+	if ok {
+		loading, errText = pop.Loading, pop.Err
+		if pop.Result != nil {
+			res = *pop.Result
+		}
+	}
+	a.mu.Unlock()
+	if !ok {
+		return
+	}
+	ui.Column(c).Margin(6, 0, 2, 0).Padding(8, 10).Radius(8).Gap(4).
+		Background(pal.bg).Border(1, pal.border).Children(func() {
+		ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
+			word := pop.Word
+			if res.Word != "" {
+				word = res.Word
+			}
+			ui.Text(c, word).Font(fontSerif).FontSize(16).FontWeight(600).TextColor(pal.text)
+			switch {
+			case loading:
+				spinnerRing(c, pal)
+				ui.Text(c, "查询中…").FontSize(12).TextColor(pal.muted)
+			case errText != "":
+				ui.Text(c, errText).FontSize(12).TextColor(pal.orange).Shrink(1)
+			case res.Phonetic != "":
+				ui.Text(c, plainText(res.Phonetic)).FontSize(12).TextColor(pal.muted)
+			}
+			ui.Spacer(c)
+			if !loading && errText == "" && res.Word != "" {
+				if iconButton(c, pal, iconVolume, "播放发音", pal.muted) {
+					a.pronounce(res)
+				}
+				starButton(c, pal, a.isSaved(res.Word), func() { a.toggleVocab(&res, contextText) })
+			}
+			if iconButton(c, pal, iconX, "关闭", pal.muted) {
+				a.closeWordPopup()
+			}
+		})
+		if loading || errText != "" {
+			return
+		}
+		for k, m := range res.Meanings {
+			if k >= 2 {
+				break
+			}
+			gloss := strings.TrimSpace(m.ZH)
+			if gloss == "" && len(m.Senses) > 0 {
+				gloss = m.Senses[0].Definition
+			}
+			if gloss == "" {
+				continue
+			}
+			ui.Row(c).AlignItems(ui.Baseline).Gap(6).Children(func() {
+				if pos := shortPos(m.Pos); pos != "" {
+					ui.Text(c, pos).FontSize(11).TextColor(pal.muted)
+				}
+				ui.Text(c, gloss).FontSize(12.5).LineHeight(1.5).TextColor(pal.text).Shrink(1)
+			})
+		}
+	})
+}
+
+// cardPhraseBar is the bar under a sentence whose words were dragged across:
+// the phrase, and what can be done with it.
+func (a *app) cardPhraseBar(c *ui.Context, pal palette, id *Sentence) {
+	sel := a.currentSelection()
+	if id == nil || sel == nil || !sel.Card || sel.Sentence != id {
+		return
+	}
+	ui.Row(c).AlignItems(ui.Center).Gap(2).Margin(6, 0, 2, 0).Padding(3, 4, 3, 10).Radius(8).
+		Background(pal.bg).Border(1, pal.border).Children(func() {
+		ui.Text(c, "「"+truncate(sel.Text, 36)+"」").FontSize(12).TextColor(pal.muted).Grow(1).Shrink(1)
+		if barButton(c, pal, iconLightbulb, "解释", "问 AI：解释选中的部分") {
+			a.explainInCard(sel)
+			return
+		}
+		if barButton(c, pal, iconClipboard, "复制", "复制选中的部分") {
+			a.copySelection(c, sel)
+			return
+		}
+		if barButton(c, pal, iconVolume, "朗读", "朗读选中的部分") {
+			a.speakSelection(sel)
+		}
+		if barButton(c, pal, iconX, "", "取消选择") {
+			a.clearSelection()
+		}
+	})
+}
+
+// explainInCard asks about a phrase picked in the card at once: the card
+// has no room for the question box the main window shows first.
+func (a *app) explainInCard(p *phraseSelection) {
+	a.clearSelection()
+	a.openExplain(p.Item, p.Sentence, p.Index, p.Text)
+	a.askExplain()
+}
+
+// cardExplain is the answer about a phrase picked in the sentence, under it.
+func (a *app) cardExplain(c *ui.Context, pal palette, id *Sentence) {
+	a.mu.Lock()
+	e := a.explain
+	ok := id != nil && e != nil && e.Card && e.Open && e.Sentence == id
+	var selected, answer, errText string
+	var loading bool
+	if ok {
+		selected, answer, errText, loading = e.Selected, e.Answer, e.Err, e.Loading
+	}
+	a.mu.Unlock()
+	if !ok {
+		return
+	}
+	ui.Column(c).Margin(6, 0, 2, 0).Padding(8, 10).Radius(8).Gap(4).
+		Background(pal.primary.Alpha(0.07)).Children(func() {
+		ui.Row(c).AlignItems(ui.Start).Gap(8).Children(func() {
+			ui.Text(c, "「"+truncate(selected, 60)+"」："+answer).FontSize(12.5).LineHeight(1.6).
+				TextColor(pal.text).Selectable().Grow(1).Shrink(1)
+			if iconButton(c, pal, iconX, "关闭", pal.muted) {
+				a.closeExplain()
+			}
+		})
+		if loading && answer == "" {
+			ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
+				spinnerRing(c, pal)
+				ui.Text(c, "解释中…").FontSize(12).TextColor(pal.muted)
+			})
+		}
+		if errText != "" {
+			ui.Text(c, errText).FontSize(12).TextColor(pal.orange)
+		}
 	})
 }
 
 // cardGrammar is a sentence's grammar in the card: a line that folds it, the
-// sentence with each part underlined in its role's colour, the structure and
-// tense, the tree the main window draws, and the tip.
-func (a *app) cardGrammar(c *ui.Context, pal palette, it *item, s *Sentence, index int, hidden bool) {
+// structure and tense, the tree the main window draws, and the tip. The
+// sentence itself is the English above, word by word.
+func (a *app) cardGrammar(c *ui.Context, pal palette, it *item, s *Sentence, index int, hidden, treeOpen bool) {
 	head := ui.Row(c).AlignItems(ui.Center).Gap(6).Margin(10, 0, 0, 0).
 		Padding(4, 0).Cursor(ui.CursorPointer)
 	head.Children(func() {
@@ -492,14 +815,13 @@ func (a *app) cardGrammar(c *ui.Context, pal palette, it *item, s *Sentence, ind
 	if hidden {
 		return
 	}
-	ui.Column(c).Margin(6, 0, 0, 0).Children(func() {
-		if spans := roleUnderlined(pal, s.Analysis.Chunks); len(spans) > 0 {
-			ui.RichText(c, spans...).LineHeight(1.9)
-		}
+	ui.Column(c).Margin(2, 0, 0, 0).Children(func() {
 		cardTags(c, pal, s)
 		if len(s.Analysis.Chunks) > 0 {
 			ui.Column(c).Margin(6, 0, 0, 0).Children(func() {
-				a.treeFoldTop = true
+				// The same rule while it streams as once it is done, so the
+				// tree does not open or fold itself at the end.
+				a.treeFoldTop = !treeOpen
 				a.renderTree(c, pal, s.Analysis.Chunks, fmt.Sprintf("card-%d-%d", it.ID, index), 0)
 				a.treeFoldTop = false
 			})
@@ -566,7 +888,7 @@ func chunkText(ch Chunk) string {
 // cardFooter is what the card's answer can be taken on to.
 func (a *app) cardFooter(c *ui.Context, pal palette, card *resultCard, copied bool) {
 	ui.Row(c).AlignItems(ui.Center).Gap(6).Margin(10, 0, 0, 0).Children(func() {
-		if a.cardFailed(card) && cardButton(c, pal, "重试", false) {
+		if a.cardFailed(card) && cardButton(c, pal, "重试", true) {
 			a.retryResultCard(card)
 		}
 		if !card.Word && a.cardHasTranslation(card) {

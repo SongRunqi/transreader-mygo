@@ -79,6 +79,10 @@ type Config struct {
 	// CardGrammarHidden keeps the grammar of the result card folded, as the
 	// reader last left it: some only want the translation there.
 	CardGrammarHidden bool `json:"card_grammar_hidden"`
+	// CardTreeExpanded opens the grammar tree in the result card down to
+	// its second level, as the main window does, rather than with only its
+	// top level showing.
+	CardTreeExpanded bool `json:"card_tree_expanded"`
 
 	// Notification toggles.
 	NotificationsEnabled      bool `json:"notifications_enabled"`
@@ -174,6 +178,7 @@ func (c *Config) save() error {
 	raw["excluded_urls"] = c.ExcludedURLs
 	raw["selection_action"] = c.SelectionAction
 	raw["card_grammar_hidden"] = c.CardGrammarHidden
+	raw["card_tree_expanded"] = c.CardTreeExpanded
 	raw["proxy_enabled"] = c.ProxyEnabled
 	raw["proxy_type"] = c.ProxyType
 	raw["proxy_host"] = c.ProxyHost

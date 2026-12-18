@@ -23,6 +23,8 @@ type wordPopState struct {
 	Slow   bool
 	Result *wordResult
 	Err    string
+	// Card is a word clicked in the result card, which shows it in place.
+	Card bool
 }
 
 // openWordPopup looks a word up and shows it beside the word itself.
@@ -32,7 +34,7 @@ func (a *app) openWordPopup(word string, it *item, sentence, token int, appName,
 	}
 	a.mu.Lock()
 	a.dropSelectionLocked(a.selection) // a click on one word ends a pick of several
-	a.wordPop = &wordPopState{Open: true, Word: word, Item: it, Sentence: sentence, Token: token, Loading: true}
+	a.wordPop = &wordPopState{Open: true, Word: word, Item: it, Sentence: sentence, Token: token, Loading: true, Card: a.drawingCard}
 	pop := a.wordPop
 	a.mu.Unlock()
 	a.refresh()
@@ -105,7 +107,7 @@ func (a *app) wordPopup(c *ui.Context, pal palette, anchor ui.Element, word stri
 	a.mu.Lock()
 	pop := a.wordPop
 	a.mu.Unlock()
-	if pop == nil || pop.Word != word ||
+	if pop == nil || pop.Card || pop.Word != word ||
 		pop.Item != it || pop.Sentence != sentence || pop.Token != token {
 		return
 	}

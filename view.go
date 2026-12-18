@@ -341,16 +341,26 @@ func (a *app) translationBlock(c *ui.Context, pal palette, it *item, index int) 
 	ui.Column(c).Gap(6).Padding(10, 0, 24, 0).
 		BorderWidth(0, 0, 1, 0).BorderColor(pal.border).
 		Children(func() {
-			// The header of a block, as the page had it: the time it started,
-			// a spinner that goes once its card appears, and — at the far end of
-			// the same line, clear of the card — the way to ask again.
-			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+			// The header of a block: the time it started and, at the far end
+			// of the line, how far the translation has got while it runs and
+			// the way to ask again once it is done, in the same place. The row
+			// keeps one height throughout, so nothing under it moves when the
+			// translation ends.
+			ui.Row(c).Gap(6).AlignItems(ui.Center).Height(24).Children(func() {
 				ui.Text(c, it.Started.Format("15:04:05")).FontSize(12).TextColor(pal.muted)
-				if it.Status == "loading" && !a.firstTextArrived(it) {
-					spinnerRing(c, pal)
+				ui.Spacer(c)
+				if label, col, busy := a.blockProgress(pal, it); busy {
+					progress := ui.Row(c.Key(fmt.Sprintf("progress-%d", it.ID))).AlignItems(ui.Center).Gap(6).Shrink(0)
+					progress.Transition(ui.ElementTransition{
+						Duration: 300 * time.Millisecond,
+						Exit:     &ui.Motion{Opacity: 0},
+					})
+					progress.Children(func() {
+						spinnerRing(c, pal)
+						ui.Text(c, label).FontSize(11).TextColor(col)
+					})
 				}
 				if it.Kind == kindTranslation && it.Status == "done" && it.Text != "" {
-					ui.Spacer(c)
 					btn := ui.Row(c).Padding(3, 6).Radius(5).AlignItems(ui.Center).
 						Cursor(ui.CursorPointer).Opacity(0.4).Tooltip("重新翻译").Label("重新翻译")
 					if btn.Hovered() {
@@ -387,16 +397,36 @@ func (a *app) translationBlock(c *ui.Context, pal palette, it *item, index int) 
 		})
 }
 
-// firstTextArrived reports whether the sentence being streamed has shown any
-// of its text yet, which is when the page dropped its spinner.
-func (a *app) firstTextArrived(it *item) bool {
+// blockProgress is what a block's header says while it runs: which sentence
+// of how many the model is on, or that it is trying again after the
+// connection dropped. busy is false once it ended.
+func (a *app) blockProgress(pal palette, it *item) (label string, col ui.Color, busy bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if n := len(it.cards); n > 0 {
-		last := it.cards[n-1]
-		return !last.done && (last.s.EN != "" || last.s.ZH != "")
+	if it.Status != "loading" {
+		return "", col, false
 	}
-	return false
+	if it.retrying {
+		return "连接断开，正在重试…", pal.orange, true
+	}
+	label, col = "翻译中…", pal.muted.Alpha(0.8)
+	if it.Kind != kindTranslation {
+		return "查询中…", col, true
+	}
+	total := len(cardSourceSentences(it.Text))
+	if n := len(it.cards); n > total {
+		total = n
+	}
+	done := 0
+	for _, part := range it.cards {
+		if part.done {
+			done++
+		}
+	}
+	if total > 1 {
+		label = fmt.Sprintf("翻译中 · 第 %d/%d 句", min(done+1, total), total)
+	}
+	return label, col, true
 }
 
 // spinnerRing is the small spinner the page put beside a block's time: a ring

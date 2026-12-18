@@ -24,6 +24,8 @@ type explainState struct {
 	Loading  bool
 	Err      string
 	Saved    bool
+	// Card is a question asked in the result card, which answers in place.
+	Card bool
 }
 
 // explainPrompt explains a selection in the sentence it sits in.
@@ -44,6 +46,7 @@ func (a *app) openExplain(it *item, s *Sentence, index int, selected string) {
 		Index:    index,
 		Selected: selected,
 		Question: "解释「" + truncate(selected, 80) + "」",
+		Card:     a.drawingCard,
 	}
 	a.mu.Unlock()
 	a.refresh()
@@ -65,6 +68,12 @@ func (a *app) askExplain() {
 	e := a.explain
 	if e == nil || e.Loading || e.Sentence == nil {
 		a.mu.Unlock()
+		return
+	}
+	if a.client == nil {
+		e.Err = "还没有设置 AI 服务商"
+		a.mu.Unlock()
+		a.refresh()
 		return
 	}
 	e.Loading = true
@@ -145,7 +154,7 @@ func (a *app) explainPanel(c *ui.Context, pal palette, anchor ui.Element) {
 	a.mu.Lock()
 	e := a.explain
 	a.mu.Unlock()
-	if e == nil {
+	if e == nil || e.Card {
 		return
 	}
 

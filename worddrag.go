@@ -11,6 +11,7 @@ type wordDrag struct {
 	index  int
 	from   int
 	to     int
+	card   bool // started in the result card
 }
 
 // highlights reports whether the word at i is part of the phrase being picked.
@@ -23,6 +24,12 @@ func (d wordDrag) highlights(i int) bool {
 		lo, hi = hi, lo
 	}
 	return i >= lo && i <= hi
+}
+
+// lights reports whether the word at i of s, drawn in the card or the main
+// window, is part of the phrase being picked.
+func (d wordDrag) lights(s *Sentence, card bool, i int) bool {
+	return d.active && d.sent == s && d.card == card && d.highlights(i)
 }
 
 // rangeOf is the span of words the drag covers, lo first.
@@ -38,10 +45,18 @@ func (d wordDrag) rangeOf() (int, int) {
 // pointer while it stays down, and keeps the words as the selection when it is
 // let go over more than one word.
 func (a *app) trackWordDrag(it *item, s *Sentence, index int, tokens []wordToken, pressed bool, hovered int) {
+	if s == nil {
+		return
+	}
+	// Only the sentence a drag started in, in the window it started in,
+	// follows or ends it: every other sentence draws with the pointer up.
+	if !pressed && a.wordDrag.active && (a.wordDrag.sent != s || a.wordDrag.card != a.drawingCard) {
+		return
+	}
 	switch {
 	case pressed && hovered >= 0:
-		if !a.wordDrag.active || a.wordDrag.sent != s {
-			a.wordDrag = wordDrag{active: true, item: it, sent: s, index: index, from: hovered, to: hovered}
+		if !a.wordDrag.active || a.wordDrag.sent != s || a.wordDrag.card != a.drawingCard {
+			a.wordDrag = wordDrag{active: true, item: it, sent: s, index: index, from: hovered, to: hovered, card: a.drawingCard}
 			// A new press starts a new pick: the one before lets go.
 			if a.currentSelection() != nil {
 				a.clearSelection()
