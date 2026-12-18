@@ -35,8 +35,8 @@ const (
 	// body scrolling past cardBodyMax.
 	cardWordW   = 340
 	cardTextW   = 460
-	cardMaxH    = 560
-	cardBodyMax = 400
+	cardMaxH    = 600
+	cardBodyMax = 450
 	// cardStartH is the height the card opens at, before it has measured what
 	// it shows.
 	cardStartH = 120
@@ -61,6 +61,7 @@ func (a *app) openResultCard(sel barSelection, word bool) {
 	a.mu.Lock()
 	a.card = &resultCard{Sel: sel, Item: it, Word: word}
 	a.cardH = 0
+	a.cardScroll = ui.ScrollState{}
 	a.mu.Unlock()
 	a.placeResultCard()
 }
@@ -314,10 +315,8 @@ func (a *app) cardWordBody(c *ui.Context, pal palette, card *resultCard) {
 		})
 		a.cardClose(c, pal)
 	})
-	ui.Scroll(c).ScrollbarInsets(6, 2, 6, 0).MaxHeight(cardBodyMax).Margin(6, 0, 0, 0).Children(func() {
-		ui.Column(c).Padding(0, scrollbarWidth, 0, 0).Children(func() {
-			a.wordEntryBody(c, pal, w, s, true)
-		})
+	a.cardBody(c, pal, 6, func() {
+		a.wordEntryBody(c, pal, w, s, true)
 	})
 }
 
@@ -337,15 +336,13 @@ func (a *app) cardTextBody(c *ui.Context, pal palette, card *resultCard) {
 		case "loading":
 			spinnerRing(c, pal)
 			ui.Text(c, "翻译中…").FontSize(11).TextColor(pal.muted.Alpha(0.8))
-		case "error":
-			ui.Text(c, "没有译出来").FontSize(11).TextColor(pal.orange)
 		}
 		ui.Spacer(c)
 		a.cardClose(c, pal)
 	})
 
-	ui.Scroll(c).ScrollbarInsets(6, 2, 6, 0).MaxHeight(cardBodyMax).Margin(8, 0, 0, 0).Children(func() {
-		ui.Column(c).Padding(0, scrollbarWidth, 0, 0).Children(func() {
+	a.cardBody(c, pal, 8, func() {
+		{
 			if len(parts) == 0 && status == "loading" {
 				ui.Text(c, card.Sel.Text).FontSize(12).LineHeight(1.6).TextColor(pal.muted.Alpha(0.7))
 			}
@@ -356,11 +353,11 @@ func (a *app) cardTextBody(c *ui.Context, pal palette, card *resultCard) {
 				ui.Column(c).Padding(8, 12).Radius(10).Margin(6, 0, 0, 0).
 					Background(pal.orange.Alpha(0.08)).
 					Children(func() {
-						ui.Text(c, errText).FontSize(12).LineHeight(1.5).
+						ui.Text(c, "翻译失败："+errText).FontSize(12).LineHeight(1.5).
 							TextColor(pal.orange).Selectable()
 					})
 			}
-		})
+		}
 	})
 }
 
@@ -417,9 +414,15 @@ func (a *app) cardGrammar(c *ui.Context, pal palette, it *item, s *Sentence, ind
 		if spans := roleUnderlined(pal, s.Analysis.Chunks); len(spans) > 0 {
 			ui.RichText(c, spans...).LineHeight(1.9)
 		}
-		metaTags(c, pal, s)
-		a.treeBlock(c, pal, s.Analysis.Chunks, fmt.Sprintf("card-%d-%d", it.ID, index), 0)
-		tipBox(c, pal, s.Tip)
+		cardTags(c, pal, s)
+		if len(s.Analysis.Chunks) > 0 {
+			ui.Column(c).Margin(6, 0, 0, 0).Children(func() {
+				a.treeFoldTop = true
+				a.renderTree(c, pal, s.Analysis.Chunks, fmt.Sprintf("card-%d-%d", it.ID, index), 0)
+				a.treeFoldTop = false
+			})
+		}
+		cardTip(c, pal, s.Tip)
 	})
 }
 
@@ -481,7 +484,10 @@ func chunkText(ch Chunk) string {
 // cardFooter is what the card's answer can be taken on to.
 func (a *app) cardFooter(c *ui.Context, pal palette, card *resultCard, copied bool) {
 	ui.Row(c).AlignItems(ui.Center).Gap(6).Margin(10, 0, 0, 0).Children(func() {
-		if !card.Word {
+		if a.cardFailed(card) && cardButton(c, pal, "重试", false) {
+			a.retryResultCard(card)
+		}
+		if !card.Word && a.cardHasTranslation(card) {
 			label := "复制译文"
 			if copied {
 				label = "已复制"
@@ -490,7 +496,8 @@ func (a *app) cardFooter(c *ui.Context, pal palette, card *resultCard, copied bo
 				a.copyCardTranslation(c, card)
 			}
 		}
-		if cardButton(c, pal, "朗读原文", false) {
+		// A word's head has its own speaker.
+		if !card.Word && cardButton(c, pal, "朗读原文", false) {
 			a.pronounce(wordResult{Word: card.Sel.Text})
 		}
 		ui.Spacer(c)
@@ -556,4 +563,102 @@ func (a *app) copyCardTranslation(c *ui.Context, card *resultCard) {
 			w.Invalidate()
 		}
 	})
+}
+
+// cardBody is the part of the card that scrolls. When more of it is below
+// what shows, a line under it says so, and a click on it scrolls down.
+func (a *app) cardBody(c *ui.Context, pal palette, top float32, children func()) {
+	ui.Scroll(c).ScrollbarInsets(6, 2, 6, 0).MaxHeight(cardBodyMax).Margin(top, 0, 0, 0).
+		TrackScroll(&a.cardScroll).Children(func() {
+		ui.Column(c).Padding(0, scrollbarWidth, 0, 0).Children(children)
+	})
+	if a.cardScroll.MaxY <= 1 || a.cardScroll.Y >= a.cardScroll.MaxY-1 {
+		return
+	}
+	more := ui.Row(c).AlignItems(ui.Center).Justify(ui.Center).Gap(4).Padding(3, 0).
+		Radius(6).Cursor(ui.CursorPointer).BorderWidth(1, 0, 0, 0).BorderColor(pal.border)
+	if more.Hovered() {
+		more.Background(pal.text.Alpha(0.04))
+	}
+	more.Children(func() {
+		ui.Icon(c, iconChevronDown).FontSize(9).TextColor(pal.muted)
+		ui.Text(c, "下面还有内容").FontSize(11).TextColor(pal.muted)
+	})
+	more.Label("向下滚动")
+	if more.Clicked() {
+		a.cardScroll.ScrollTo(a.cardScroll.X, a.cardScroll.Y+cardBodyMax*0.8, ui.Smooth)
+	}
+}
+
+// cardTags is the structure and tense of a sentence, set close to the
+// sentence they describe.
+func cardTags(c *ui.Context, pal palette, s *Sentence) {
+	if s.Structure == "" && s.Tense == "" {
+		return
+	}
+	ui.Row(c).Wrap().Gap(6).Margin(8, 0, 2, 0).Children(func() {
+		if s.Structure != "" {
+			ui.Text(c, s.Structure).FontSize(11).TextColor(pal.muted).
+				Padding(2, 8).Radius(4).Background(pal.secondaryBtn)
+		}
+		if s.Tense != "" {
+			ui.Text(c, s.Tense).FontSize(11).TextColor(pal.tense).
+				Padding(2, 8).Radius(4).Background(pal.secondaryBtn)
+		}
+	})
+}
+
+// cardTip is the grammar tip on a light wash of the predicate's green, quieter
+// than the sentence it explains.
+func cardTip(c *ui.Context, pal palette, tip string) {
+	if strings.TrimSpace(tip) == "" {
+		return
+	}
+	ui.Row(c).Gap(8).AlignItems(ui.Start).Margin(8, 0, 2, 0).
+		Padding(7, 10).Radius(8).Background(pal.roleV.Alpha(0.08)).
+		Children(func() {
+			ui.Icon(c, iconInfoCircle).FontSize(12).TextColor(pal.roleV.Alpha(0.7)).Margin(2, 0, 0, 0)
+			ui.Text(c, tip).FontSize(12).LineHeight(1.6).TextColor(pal.muted).Grow(1)
+		})
+}
+
+// cardHasTranslation reports whether any of the card's Chinese has arrived.
+func (a *app) cardHasTranslation(card *resultCard) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for _, part := range card.Item.cards {
+		if strings.TrimSpace(part.s.ZH) != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// cardFailed reports whether the card's translation or lookup failed.
+func (a *app) cardFailed(card *resultCard) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return card.Item.Status == "error"
+}
+
+// retryResultCard asks again for what the card failed to get, in the same
+// card.
+func (a *app) retryResultCard(card *resultCard) {
+	sel := card.Sel
+	var it *item
+	if card.Word {
+		it = a.lookUpWordInCard(sel.Text, sel.App, sel.URL)
+	} else {
+		it = a.enqueueInCard(sel.Text)
+		a.noteSource(it, sel.App, sel.URL)
+	}
+	a.mu.Lock()
+	if a.card == card {
+		a.card = &resultCard{Sel: sel, Item: it, Word: card.Word}
+	}
+	a.mu.Unlock()
+	a.cardScroll = ui.ScrollState{}
+	if w := a.cardWin.Load(); w != nil && !w.IsDestroyed() {
+		w.Invalidate()
+	}
 }

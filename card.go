@@ -370,7 +370,7 @@ func (a *app) leaf(c *ui.Context, pal palette, ch Chunk, depth int, top bool, ex
 
 // branch is a chunk with children: a header line that opens and closes it.
 func (a *app) branch(c *ui.Context, pal palette, ch Chunk, key string, depth int, top bool, extra string) {
-	expanded := depth < 2
+	expanded := depth < 2 && !(a.treeFoldTop && depth == 0)
 	if v, ok := a.collapsed[key]; ok {
 		expanded = !v
 	}
@@ -397,7 +397,14 @@ func (a *app) branch(c *ui.Context, pal palette, ch Chunk, key string, depth int
 					ui.Span{Text: " ", Size: size})
 			}
 			if ch.ZH != "" {
-				spans = append(spans, ui.Span{Text: ch.ZH, Size: 11, Color: pal.muted.Alpha(0.45)})
+				zh := ui.Span{Text: ch.ZH, Size: 11, Color: pal.muted.Alpha(0.45)}
+				if a.treeFoldTop && ch.EN == "" {
+					// The card folds its parts from the start: the meaning is
+					// all such a line says, so it reads as text, not a hint.
+					spans = append(spans, ui.Span{Text: " ", Size: 12})
+					zh.Size, zh.Color = 12, pal.muted
+				}
+				spans = append(spans, zh)
 			}
 		}
 		header := ui.RichText(c, spans...).LineHeight(1.6).
