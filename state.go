@@ -135,6 +135,9 @@ type app struct {
 	cardWin atomic.Pointer[mygo.Window]
 	// cardH is the card's height as its view last measured it, 0 before.
 	cardH int
+	// mainDrawnAt is when a translation streaming into the card last redrew
+	// the main window, in UnixNano (see refreshStreaming).
+	mainDrawnAt atomic.Int64
 	// cardScroll is where the card's body is scrolled to.
 	cardScroll ui.ScrollState
 	// treeFoldTop starts the tree's top-level parts folded, as the card
@@ -272,7 +275,11 @@ func (a *app) run(it *item) {
 			shown = true
 			a.showWindow()
 		}
-		a.refresh()
+		if it.inCard {
+			a.refreshStreaming()
+		} else {
+			a.refresh()
+		}
 	}
 
 	var err error
@@ -438,6 +445,30 @@ func (a *app) refresh() {
 	if w := a.cardWin.Load(); w != nil && !w.IsDestroyed() {
 		w.Invalidate()
 	}
+}
+
+// mainStreamEvery is how often a translation streaming into the card redraws
+// the main window, which lists it too.
+const mainStreamEvery = 200 * time.Millisecond
+
+// refreshStreaming redraws for one streamed step of a translation the card
+// shows. The card redraws every step; the main window, which draws the whole
+// list on the same main thread and is usually not what the reader looks at,
+// redraws a few times a second, and once more when the translation ends.
+func (a *app) refreshStreaming() {
+	if w := a.cardWin.Load(); w != nil && !w.IsDestroyed() {
+		w.Invalidate()
+	}
+	if a.win != nil && a.mainRedrawDue(time.Now()) {
+		a.win.Invalidate()
+	}
+}
+
+// mainRedrawDue reports whether the main window is due a redraw for a
+// translation streaming into the card, and if so notes that it got one.
+func (a *app) mainRedrawDue(now time.Time) bool {
+	last := a.mainDrawnAt.Load()
+	return now.UnixNano()-last >= int64(mainStreamEvery) && a.mainDrawnAt.CompareAndSwap(last, now.UnixNano())
 }
 
 // dark reports whether the window draws in the dark palette.

@@ -27,6 +27,9 @@ type resultCard struct {
 	Word bool
 	// copied shows 已复制 on the copy button for a moment.
 	copied bool
+	// anchor is the side of the selection the card keeps as it grows, set
+	// on the main thread the first time it is placed.
+	anchor cardAnchor
 }
 
 const (
@@ -108,17 +111,50 @@ func cardHeight(measured int, area mygo.Rectangle) int {
 	return h
 }
 
-// cardOrigin is where the card goes for a selection: where the bar was, at
-// the bottom right of where the selection ends, clear of that line, or over
-// it when there is no room under it, kept within the work area.
-func cardOrigin(sel barSelection, at mygo.Point, w, h int, area mygo.Rectangle) (x, y int) {
-	x, y, above := barOrigin(sel, at, w, h)
-	if y+h > area.Y+area.Height {
-		y = above
+// cardPlanH is the height the card plans for when it first picks a side of
+// the selection: a translation grows well past cardStartH as it streams, and
+// a side picked for the small card would have it jump across the selection
+// once it grew.
+const cardPlanH = 320
+
+// cardAnchor is the edge of the card that stays put while it grows: its top,
+// under the selection, or its bottom, over it. It is picked once for a card,
+// so the card grows away from the selection instead of moving as the answer
+// streams in.
+type cardAnchor struct {
+	set bool
+	x   int
+	// up has the card over the selection, its bottom at edge; otherwise its
+	// top is at edge, under the selection.
+	up   bool
+	edge int
+}
+
+// cardBounds is where the card goes for a selection at a height it measured:
+// where the bar was, at the bottom right of where the selection ends, under
+// that line, or over it when there is no room under it for cardPlanH. The
+// first call picks the side; later ones keep it and only grow the card, up to
+// the edge of the work area, where its body scrolls.
+func cardBounds(sel barSelection, at mygo.Point, w, measured int, area mygo.Rectangle, anchor *cardAnchor) mygo.Rectangle {
+	top, bottom := area.Y+4, area.Y+area.Height-4
+	if !anchor.set {
+		plan := min(cardPlanH, bottom-top)
+		x, below, above := barOrigin(sel, at, w, plan)
+		anchor.set = true
+		anchor.x = clampInt(x, area.X+4, area.X+area.Width-w-4)
+		if below+plan <= bottom || above < top {
+			anchor.up, anchor.edge = false, clampInt(below, top, bottom-plan)
+		} else {
+			anchor.up, anchor.edge = true, above+plan
+		}
 	}
-	x = clampInt(x, area.X+4, area.X+area.Width-w-4)
-	y = clampInt(y, area.Y+4, area.Y+area.Height-h-4)
-	return x, y
+	h := cardHeight(measured, area)
+	if anchor.up {
+		h = min(h, anchor.edge-top)
+		return mygo.Rectangle{X: anchor.x, Y: anchor.edge - h, Width: w, Height: h}
+	}
+	h = min(h, bottom-anchor.edge)
+	return mygo.Rectangle{X: anchor.x, Y: anchor.edge, Width: w, Height: h}
 }
 
 // placeResultCard shows the card beside the selection, making its panel the
@@ -141,8 +177,8 @@ func (a *app) placeResultCard() {
 		}
 		area := mygo.Screen.DisplayNearestPoint(at).WorkArea
 		w := cardWidth(card)
-		h := cardHeight(measured, area)
-		x, y := cardOrigin(card.Sel, at, w, h, area)
+		b := cardBounds(card.Sel, at, w, measured, area, &card.anchor)
+		x, y, h := b.X, b.Y, b.Height
 
 		win := a.cardWin.Load()
 		if win == nil || win.IsDestroyed() {
@@ -175,11 +211,17 @@ func (a *app) placeResultCard() {
 			})
 			a.cardWin.Store(win)
 		}
-		win.SetSize(w, h)
-		win.SetPosition(x, y)
-		// Inactive, as the bar is: the app the text is in keeps the keyboard
-		// and its selection.
-		win.ShowInactive()
+		// One move for size and place, and none when they are what the card
+		// has: the card resizes with every line that streams in, and each
+		// move is a native call on the main thread, where the card draws.
+		if win.Bounds() != b {
+			win.SetBounds(b)
+		}
+		if !win.IsVisible() {
+			// Inactive, as the bar is: the app the text is in keeps the
+			// keyboard and its selection.
+			win.ShowInactive()
+		}
 		win.Invalidate()
 	})
 }
@@ -320,50 +362,93 @@ func (a *app) cardWordBody(c *ui.Context, pal palette, card *resultCard) {
 	})
 }
 
-// cardTextBody is a translation: the Chinese as it streams, and under each
-// finished sentence its grammar, folded or not as the reader last left it.
+// cardTextBody draws a translation as it streams: the selection, grey, until
+// the first Chinese arrives, then each sentence's Chinese as it is written and
+// its grammar a piece at a time after it.
 func (a *app) cardTextBody(c *ui.Context, pal palette, card *resultCard) {
 	it := card.Item
 	a.mu.Lock()
-	parts := append([]*cardPart(nil), it.cards...)
+	parts := snapshotParts(it.cards)
 	status, errText := it.Status, it.Err
 	grammarHidden := a.cfg.CardGrammarHidden
 	a.mu.Unlock()
 
+	// The model writes each sentence's English before its Chinese; showing
+	// nothing while it does reads as a stall, so the card says what it waits
+	// for.
+	hasZH, writingZH := false, true
+	for _, part := range parts {
+		if part.s.ZH != "" {
+			hasZH = true
+		}
+	}
+	if n := len(parts); n > 0 && parts[n-1].s.ZH != "" && !parts[n-1].done {
+		// The sentence being written has its Chinese; what streams now is
+		// its grammar.
+		writingZH = false
+	}
+	several := len(parts) > 1 || len(splitSourceSentences(card.Sel.Text)) > 1
+
 	ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
 		ui.Text(c, "译文").FontSize(12).FontWeight(600).TextColor(pal.muted)
-		switch status {
-		case "loading":
+		if status == "loading" {
+			label := "翻译中…"
+			if !writingZH {
+				label = "分析语法…"
+			}
 			spinnerRing(c, pal)
-			ui.Text(c, "翻译中…").FontSize(11).TextColor(pal.muted.Alpha(0.8))
+			ui.Text(c, label).FontSize(11).TextColor(pal.muted.Alpha(0.8))
 		}
 		ui.Spacer(c)
 		a.cardClose(c, pal)
 	})
 
 	a.cardBody(c, pal, 8, func() {
-		{
-			if len(parts) == 0 && status == "loading" {
-				ui.Text(c, card.Sel.Text).FontSize(12).LineHeight(1.6).TextColor(pal.muted.Alpha(0.7))
-			}
-			for i, part := range parts {
-				a.cardSentence(c, pal, it, part, i, len(parts) > 1, grammarHidden)
-			}
-			if status == "error" && errText != "" {
-				ui.Column(c).Padding(8, 12).Radius(10).Margin(6, 0, 0, 0).
-					Background(pal.orange.Alpha(0.08)).
-					Children(func() {
-						ui.Text(c, "翻译失败："+errText).FontSize(12).LineHeight(1.5).
-							TextColor(pal.orange).Selectable()
-					})
-			}
+		if !hasZH && status == "loading" && !several {
+			ui.Text(c, card.Sel.Text).FontSize(12).LineHeight(1.6).TextColor(pal.muted.Alpha(0.7))
+		}
+		for i := range parts {
+			a.cardSentence(c, pal, it, &parts[i], i, several, grammarHidden)
+		}
+		if status == "error" && errText != "" {
+			ui.Column(c).Padding(8, 12).Radius(10).Margin(6, 0, 0, 0).
+				Background(pal.orange.Alpha(0.08)).
+				Children(func() {
+					ui.Text(c, "翻译失败："+errText).FontSize(12).LineHeight(1.5).
+						TextColor(pal.orange).Selectable()
+				})
 		}
 	})
 }
 
-// cardSentence is one sentence of a translation in the card. When the text
-// has more than one sentence, each shows its English, quietly, above its
-// Chinese, so the reader can tell which is which.
+// snapshotParts copies the sentences the card draws, taken under a.mu: the
+// one still streaming keeps changing on the translation's goroutine while the
+// card draws it.
+func snapshotParts(cards []*cardPart) []cardPart {
+	out := make([]cardPart, len(cards))
+	for i, part := range cards {
+		out[i] = *part
+		if !part.done {
+			out[i].s.Analysis.Chunks = cloneChunks(part.s.Analysis.Chunks)
+		}
+	}
+	return out
+}
+
+func cloneChunks(chunks []Chunk) []Chunk {
+	if chunks == nil {
+		return nil
+	}
+	out := make([]Chunk, len(chunks))
+	for i, ch := range chunks {
+		out[i] = ch
+		out[i].Children = cloneChunks(ch.Children)
+	}
+	return out
+}
+
+// cardSentence draws one sentence: its English, grey, when the card shows
+// several, its Chinese, and its grammar as far as it has been written.
 func (a *app) cardSentence(c *ui.Context, pal palette, it *item, part *cardPart, index int, several, grammarHidden bool) {
 	s := &part.s
 	ui.Column(c).Margin(0, 0, 10, 0).Children(func() {
@@ -372,9 +457,6 @@ func (a *app) cardSentence(c *ui.Context, pal palette, it *item, part *cardPart,
 		}
 		if s.ZH != "" {
 			ui.Text(c, s.ZH).FontSize(15).LineHeight(1.7).TextColor(pal.text).Selectable()
-		}
-		if !part.done {
-			return
 		}
 		if len(s.Analysis.Chunks) == 0 && s.Structure == "" && strings.TrimSpace(s.Tip) == "" {
 			return
@@ -654,7 +736,7 @@ func (a *app) retryResultCard(card *resultCard) {
 	}
 	a.mu.Lock()
 	if a.card == card {
-		a.card = &resultCard{Sel: sel, Item: it, Word: card.Word}
+		a.card = &resultCard{Sel: sel, Item: it, Word: card.Word, anchor: card.anchor}
 	}
 	a.mu.Unlock()
 	a.cardScroll = ui.ScrollState{}
