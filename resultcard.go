@@ -416,36 +416,41 @@ func (a *app) cardTextBody(c *ui.Context, pal palette, card *resultCard) {
 	treeOpen := a.cfg.CardTreeExpanded
 	a.mu.Unlock()
 
-	sources := cardSourceSentences(card.Sel.Text)
-	total := len(sources)
-	if len(parts) > total {
-		total = len(parts)
-	}
-	done := 0
+	// The finished sentences are the model's; after them comes the one being
+	// written, in the selection's own words so it does not rewrite itself
+	// while the model repeats it, and then the selection's sentences still to
+	// come, each with a bar for its Chinese. Once the translation is done
+	// only the model's sentences are left.
+	var doneEN []string
+	streamEN, streaming := "", false
 	for _, part := range parts {
 		if part.done {
-			done++
+			doneEN = append(doneEN, part.s.EN)
+		} else {
+			streamEN, streaming = part.s.EN, true
 		}
 	}
-	a.cardStatusRow(c, pal, status, retrying, done, total)
+	plan := planCardRows(card.Sel.Text, doneEN, streamEN, streaming)
+	if status == "done" {
+		plan.pending = nil
+	}
+	total := len(parts) + len(plan.pending)
+	a.cardStatusRow(c, pal, status, retrying, len(doneEN), total)
 
 	a.cardBody(c, pal, 8, func() {
 		for j := 0; j < total; j++ {
 			var part *cardPart
 			var id *Sentence
-			if j < len(parts) {
-				part, id = &parts[j], ids[j]
-			}
-			// The selection's own sentence until the model's is final, so the
-			// English does not rewrite itself while the model repeats it.
 			en := ""
 			switch {
-			case part != nil && part.done:
+			case j < len(parts):
+				part, id = &parts[j], ids[j]
 				en = part.s.EN
-			case j < len(sources) && len(sources) >= len(parts):
-				en = sources[j]
-			case part != nil:
-				en = part.s.EN
+				if !part.done && plan.streamEN != "" {
+					en = plan.streamEN
+				}
+			default:
+				en = plan.pending[j-len(parts)]
 			}
 			a.cardSentence(c, pal, it, part, id, en, j, status, grammarHidden, treeOpen)
 		}
@@ -482,7 +487,10 @@ func (a *app) cardStatusRow(c *ui.Context, pal palette, status string, retrying 
 			progress := ui.Row(c.Key("card-progress")).AlignItems(ui.Center).Gap(6).Shrink(0)
 			progress.Transition(ui.ElementTransition{
 				Duration: 300 * time.Millisecond,
-				Exit:     &ui.Motion{Opacity: 0},
+				// Only the fade: a row that animated its size laid its
+				// label out narrower while it grew to the new words.
+				Colors: true,
+				Exit:   &ui.Motion{Opacity: 0},
 			})
 			progress.Children(func() {
 				spinnerRing(c, pal)
@@ -495,23 +503,10 @@ func (a *app) cardStatusRow(c *ui.Context, pal palette, status string, retrying 
 }
 
 // cardSourceSentences is the selection cut into its sentences, each keeping
-// its stop, for the card to list before the model writes them back.
+// its stop, as the card guesses them before the model writes them back.
 func cardSourceSentences(text string) []string {
-	rs := []rune(strings.Join(strings.Fields(text), " "))
-	var out []string
-	start := 0
-	for i := 0; i+1 < len(rs); i++ {
-		if (rs[i] == '.' || rs[i] == '?' || rs[i] == '!') && rs[i+1] == ' ' {
-			if t := strings.TrimSpace(string(rs[start : i+1])); t != "" {
-				out = append(out, t)
-			}
-			start = i + 1
-		}
-	}
-	if t := strings.TrimSpace(string(rs[start:])); t != "" {
-		out = append(out, t)
-	}
-	return out
+	words := strings.Fields(text)
+	return joinSpans(words, sentenceSpans(words))
 }
 
 // cardEstimateH is about how tall a translation's card will be before it
