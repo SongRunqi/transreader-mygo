@@ -3,6 +3,8 @@
 package main
 
 import (
+	"strings"
+
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 )
@@ -10,9 +12,13 @@ import (
 // This file and platform_other.go hold what differs between macOS and
 // Windows in the app's own code; the rest is shared.
 
-// shortcutMods is the pair of modifiers the default shortcuts use: the
-// Windows key's combinations belong to the system.
-const shortcutMods = "ctrl+alt"
+// shortcutMods are the modifiers the default shortcuts use: the Windows key's
+// combinations belong to the system, and Ctrl+Alt alone is AltGr on many
+// keyboards, which types characters such as € and @.
+const shortcutMods = "ctrl+shift+alt"
+
+// oldShortcutMods are the modifiers earlier versions' defaults used.
+const oldShortcutMods = "ctrl+alt"
 
 // shortcutSymbols maps the config's modifier names to the names Windows
 // writes, joined by "+", as "Ctrl+Alt+T". The config's cmd is the Windows key.
@@ -24,6 +30,21 @@ var shortcutSymbols = map[string]string{
 }
 
 const shortcutSeparator = "+"
+
+// systemShortcutProblem says why a combination is one the system or the
+// keyboard already uses, or "" when it is free. Ctrl+Alt with a letter or a
+// digit is AltGr on many keyboards, which types characters such as € and @:
+// taken globally, those characters could no longer be typed.
+func systemShortcutProblem(accel string) string {
+	acc, ok := accelerator(accel)
+	if !ok {
+		return ""
+	}
+	if rest, found := strings.CutPrefix(acc, "Ctrl+Alt+"); found && len([]rune(rest)) == 1 {
+		return "在很多键盘上等于 AltGr，会挡住 €、@ 这类字符，换一个吧"
+	}
+	return ""
+}
 
 // hasPermissions is false: Windows asks no permission to read the selection,
 // type or capture the screen.

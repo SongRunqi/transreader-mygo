@@ -195,7 +195,7 @@ func TestShortcutConflictSwap(t *testing.T) {
 	if err := tt.Click("截取翻译 快捷键"); err != nil {
 		t.Fatal(err)
 	}
-	tt.Key(ui.Alt|ui.Super, ui.KeyW) // option+cmd+w, the window's own
+	tt.Key(ui.Ctrl|ui.Alt|ui.Super, ui.KeyW) // the window's own
 	if a.settingsForm.Conflict.Other != "toggle_window" {
 		t.Fatalf("conflict = %+v", a.settingsForm.Conflict)
 	}
@@ -207,7 +207,7 @@ func TestShortcutConflictSwap(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg := loadConfig()
-	if cfg.shortcut("capture_translate") != "option+cmd+w" ||
+	if cfg.shortcut("capture_translate") != "ctrl+option+cmd+w" ||
 		cfg.shortcut("toggle_window") != defaultShortcuts["capture_translate"] {
 		t.Fatalf("after the swap: capture %q, window %q", cfg.shortcut("capture_translate"), cfg.shortcut("toggle_window"))
 	}
@@ -227,13 +227,50 @@ func TestShortcutRecorderRefuses(t *testing.T) {
 	}
 	tt.Key(0, ui.KeyY)
 	tt.Key(ui.Super, ui.KeyQ)
+	tt.Key(ui.Alt|ui.Super, ui.KeyW) // closes every window in Finder
 	if a.recording != "capture_translate" {
 		t.Fatalf("the recorder stopped: %q", a.recording)
 	}
-	if a.settingsForm.Shake["capture_translate"] != 2 {
+	if a.settingsForm.Shake["capture_translate"] != 3 {
 		t.Fatalf("shakes = %d", a.settingsForm.Shake["capture_translate"])
 	}
 	if a.settingsForm.Notice.Text == "" {
 		t.Fatal("no reason shown")
+	}
+}
+
+// TestOldDefaultShortcutsMove moves a shortcut an earlier version set by
+// default to today's, and leaves one the reader recorded.
+func TestOldDefaultShortcutsMove(t *testing.T) {
+	saved := map[string]string{
+		"capture_translate": oldShortcutMods + "+t",
+		"toggle_pin":        oldShortcutMods + "+p",
+		"toggle_window":     "cmd+shift+y",
+	}
+	migrateShortcuts(saved)
+	if saved["capture_translate"] != shortcutMods+"+t" {
+		t.Errorf("capture = %q", saved["capture_translate"])
+	}
+	if saved["toggle_pin"] != "" {
+		t.Errorf("pin = %q, want no shortcut", saved["toggle_pin"])
+	}
+	if saved["toggle_window"] != "cmd+shift+y" {
+		t.Errorf("a recorded shortcut moved: %q", saved["toggle_window"])
+	}
+}
+
+// TestUnsetShortcutIsNoProblem lets a row have no shortcut: pinning and the
+// monitor switch start without one.
+func TestUnsetShortcutIsNoProblem(t *testing.T) {
+	list := []shortcutSetting{
+		{Action: "toggle_pin", Label: "窗口置顶", Accel: ""},
+		{Action: "toggle_monitor", Label: "划词监控", Accel: ""},
+		{Action: "capture_translate", Label: "截取翻译", Accel: shortcutMods + "+t"},
+	}
+	if p := shortcutProblems(list); p != nil {
+		t.Fatalf("problems = %q", p)
+	}
+	if defaultShortcuts["toggle_pin"] != "" || defaultShortcuts["toggle_monitor"] != "" {
+		t.Error("pinning and the monitor switch have a default shortcut")
 	}
 }

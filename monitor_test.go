@@ -1,8 +1,14 @@
 package main
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
+	"time"
+
+	"github.com/egoist/mygo"
 
 	"transreader-go/modules/desktop"
 )
@@ -99,10 +105,15 @@ type fakeDesktop struct {
 	runningApps  []desktop.App
 	browserPages []desktop.BrowserPage
 	browserErr   error
+	// onCopy runs as the copy happens, to see what surrounds it.
+	onCopy func()
 }
 
 func (f *fakeDesktop) CopySelection(pid int) (string, error) {
 	f.calls++
+	if f.onCopy != nil {
+		f.onCopy()
+	}
 	return f.copied, nil
 }
 
@@ -131,28 +142,12 @@ func (t fakeTarget) Role() string                { return t.text.Role }
 func (t fakeTarget) Replace(string, bool) error  { return nil }
 func (t fakeTarget) SelectAll() error            { return nil }
 
-// TestReadSelectionIgnoresWholeValue keeps typing in a browser's input box
-// from firing a translation: with nothing selected the element reports its
-// whole value, which changes with every keystroke.
-func TestReadSelectionIgnoresWholeValue(t *testing.T) {
-	sys := &fakeDesktop{copied: "selected"}
-	m := &monitor{desktop: sys}
-	input := fakeTarget{text: desktop.Text{Value: "google", WholeValue: true, Role: "AXTextField"}}
-
-	if got := m.readSelection(desktop.App{PID: 1}, input, false); got != "" {
-		t.Errorf("whole value = %q, want no selection", got)
-	}
-	if sys.calls != 0 {
-		t.Errorf("copied %d times without a selection gesture, want 0", sys.calls)
-	}
-}
-
 func TestReadSelectionReturnsSelection(t *testing.T) {
 	sys := &fakeDesktop{copied: "copied"}
 	m := &monitor{desktop: sys}
 	sel := fakeTarget{text: desktop.Text{Value: "presence", Role: "AXWebArea"}}
 
-	if got := m.readSelection(desktop.App{PID: 1}, sel, true); got != "presence" {
+	if got := m.readSelection(desktop.App{PID: 1}, sel); got != "presence" {
 		t.Errorf("selection = %q, want presence", got)
 	}
 	if sys.calls != 0 {
@@ -160,12 +155,14 @@ func TestReadSelectionReturnsSelection(t *testing.T) {
 	}
 }
 
-func TestReadSelectionCopiesWholeValueOnGesture(t *testing.T) {
+// TestReadSelectionCopiesWholeValue copies when the element reports its whole
+// value rather than a selection, as web views and Electron apps do.
+func TestReadSelectionCopiesWholeValue(t *testing.T) {
 	sys := &fakeDesktop{copied: "word"}
 	m := &monitor{desktop: sys}
 	input := fakeTarget{text: desktop.Text{Value: "a long input", WholeValue: true, Role: "AXTextField"}}
 
-	if got := m.readSelection(desktop.App{PID: 1}, input, true); got != "word" {
+	if got := m.readSelection(desktop.App{PID: 1}, input); got != "word" {
 		t.Errorf("copied = %q, want word", got)
 	}
 	if sys.calls != 1 {
@@ -180,7 +177,7 @@ func TestReadSelectionIgnoresToolbar(t *testing.T) {
 	m := &monitor{desktop: sys}
 	bar := fakeTarget{text: desktop.Text{Value: "example.com", Role: "AXTextField", InToolbar: true}}
 
-	if got := m.readSelection(desktop.App{PID: 1}, bar, true); got != "" {
+	if got := m.readSelection(desktop.App{PID: 1}, bar); got != "" {
 		t.Errorf("address bar = %q, want no selection", got)
 	}
 	if sys.calls != 0 {
@@ -188,82 +185,217 @@ func TestReadSelectionIgnoresToolbar(t *testing.T) {
 	}
 }
 
-// TestLatestIsMatchesNewestResult reports whether the newest result is the
-// same text, ignoring extra whitespace.
-func TestLatestIsMatchesNewestResult(t *testing.T) {
+// TestCopyPutsTheClipboardBack keeps the monitor's Cmd+C from costing the
+// reader what they had copied: the clipboard is saved before the copy and put
+// back after it.
+func TestCopyPutsTheClipboardBack(t *testing.T) {
 	a := newApp(loadConfig())
-	a.items = []*item{{Text: "Hello   world"}}
-	m := &monitor{app: a}
+	var steps []string
+	a.clipKeeper = func() func() {
+		steps = append(steps, "save")
+		return func() { steps = append(steps, "restore") }
+	}
+	sys := &fakeDesktop{copied: "word", onCopy: func() { steps = append(steps, "copy") }}
+	m := newMonitor(a, sys)
+	input := fakeTarget{text: desktop.Text{Value: "a long input", WholeValue: true}}
 
-	if !m.latestIs("Hello world") {
-		t.Error("the newest result is the same text, want a duplicate")
+	if got := m.readSelection(desktop.App{PID: 1}, input); got != "word" {
+		t.Fatalf("copied = %q", got)
 	}
-	if m.latestIs("Another sentence") {
-		t.Error("a different text is not a duplicate")
-	}
-	m.app.items = nil
-	if m.latestIs("Hello world") {
-		t.Error("no results means nothing to compare")
+	if strings.Join(steps, " ") != "save copy restore" {
+		t.Errorf("steps = %q, want save copy restore", steps)
 	}
 }
 
-// TestPollSkipsLatestText keeps an unchanged selection from translating again:
-// the newest result in the window already holds exactly what is selected.
-func TestPollSkipsLatestText(t *testing.T) {
-	a := newApp(loadConfig())
-	a.cfg.ClipboardTranslateEnabled = false
-	a.cfg.SelectionAction = "auto"
-	a.items = []*item{{Text: "hello world"}}
+// cardProviderOnce registers, once for the whole test run, a provider that
+// answers every request with an error at once: translations the card starts
+// end in the background after a test returns, and must find it still there.
+var cardProviderOnce sync.Once
 
+// testProvider points the app at that provider, for tests that open the card
+// without a network.
+func testProvider(t *testing.T, a *app) {
+	t.Helper()
+	cardProviderOnce.Do(func() {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			http.Error(w, "no", http.StatusBadRequest)
+		}))
+		providers["test-card"] = Provider{Name: "Test", BaseURL: srv.URL, Model: "m"}
+	})
+	a.cfg.Provider = "test-card"
+	a.cfg.APIKeys = map[string]string{"test-card": "k"}
+	client, err := newChatClient(a.cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.client = client
+}
+
+// selectingMonitor is a running monitor over a fake app with text selected.
+func selectingMonitor(t *testing.T, action, text string) (*app, *monitor) {
+	t.Helper()
+	a := newApp(loadConfig())
+	testProvider(t, a)
+	a.cfg.SelectionAction = action
+	a.cfg.AppFilterMode = "include"
+	a.cfg.IncludedApps = nil
+	a.cfg.ExcludedURLs = nil
 	sys := &fakeDesktop{
-		app:  desktop.App{PID: 1, Name: "Safari"},
-		text: desktop.Text{Value: "hello world", Role: "AXWebArea"},
+		app:  desktop.App{PID: 7, Name: "Safari"},
+		text: desktop.Text{Value: text, Role: "AXWebArea"},
 	}
 	m := newMonitor(a, sys)
-	m.lastApp = "Safari" // the first poll after a switch only records the app
+	m.running = true
+	a.monitor = m
+	return a, m
+}
 
-	m.poll()
+// TestCardModeAnswersInPlace opens the result card for a selection when the
+// settings say to answer at once: the main window stays where it is.
+func TestCardModeAnswersInPlace(t *testing.T) {
+	a, m := selectingMonitor(t, "auto", "The study shows that attention works.")
 
-	if len(a.items) != 1 {
-		t.Fatalf("items = %d, want the duplicate not added", len(a.items))
+	m.handle(selectionGesture{at: mygo.Point{X: 300, Y: 200}, known: true})
+
+	card := a.currentCard()
+	if card == nil || card.Word || card.Sel.Text != "The study shows that attention works." || card.Sel.PID != 7 {
+		t.Fatalf("card = %+v", card)
 	}
-	_, _, _, decision := m.lastSeen()
-	if !strings.Contains(decision, "同一段文字") {
-		t.Errorf("decision = %q, want a duplicate decision", decision)
+	if a.currentBar() != nil {
+		t.Error("the bar showed in card mode")
+	}
+	if !card.Item.inCard || card.Item.Source != "selection" {
+		t.Errorf("item inCard=%v source=%q", card.Item.inCard, card.Item.Source)
+	}
+	if _, _, _, d := m.lastSeen(); d != "已出结果卡" {
+		t.Errorf("decision = %q", d)
 	}
 }
 
-// TestAskLongTextReplacesPendingPrompt keeps the long-text confirmation from
-// blocking: a newer selection takes the prompt over.
-func TestAskLongTextReplacesPendingPrompt(t *testing.T) {
-	a := newApp(loadConfig())
+// TestCardModeLongTextShowsTheBar asks before translating a long selection:
+// the bar shows, and its 翻译 is the yes.
+func TestCardModeLongTextShowsTheBar(t *testing.T) {
+	long := strings.Repeat("The study shows that attention works. ", 20)
+	a, m := selectingMonitor(t, "auto", long)
+	a.cfg.LongTextThreshold = 500
 
-	a.askLongText("first selection", "Safari", "https://example.com/a")
-	a.askLongText("second selection", "Notes", "https://example.com/b")
+	m.handle(selectionGesture{})
 
-	a.mu.Lock()
-	p := a.longText
-	a.mu.Unlock()
-	if p == nil {
-		t.Fatal("the second selection left no prompt")
+	if a.currentCard() != nil {
+		t.Error("a long selection opened the card without asking")
 	}
-	if p.text != "second selection" || p.sourceApp != "Notes" {
-		t.Errorf("prompt = %+v, want the newer selection", *p)
+	if a.currentBar() == nil {
+		t.Error("a long selection showed no bar")
 	}
 }
 
-// TestNewResultDropsPendingLongText moves on to the next translation: a result
-// arriving drops whatever selection was still asking whether to translate.
-func TestNewResultDropsPendingLongText(t *testing.T) {
+// TestSameTextAgainIsANewAsk brings the bar back for the same text selected
+// again: every gesture is a new ask.
+func TestSameTextAgainIsANewAsk(t *testing.T) {
+	a, m := selectingMonitor(t, "bar", "attention works")
+	m.handle(selectionGesture{})
+	if a.currentBar() == nil {
+		t.Fatal("no bar")
+	}
+	a.hideFloatBar()
+	m.handle(selectionGesture{})
+	if a.currentBar() == nil {
+		t.Fatal("selecting the same text again brought no bar")
+	}
+}
+
+// TestOwnWindowIsNotRead leaves a selection in the app's own windows alone:
+// the main window and the card pick words in place.
+func TestOwnWindowIsNotRead(t *testing.T) {
+	a, m := selectingMonitor(t, "bar", "attention works")
+	m.selfPID = 7
+	sys := m.desktop.(*fakeDesktop)
+
+	m.handle(selectionGesture{})
+
+	if a.currentBar() != nil {
+		t.Error("the bar showed for the app's own window")
+	}
+	if sys.calls != 0 {
+		t.Errorf("copied %d times in the app's own window", sys.calls)
+	}
+	if _, _, _, d := m.lastSeen(); d != "是本应用的窗口" {
+		t.Errorf("decision = %q", d)
+	}
+}
+
+// TestNoGestureWhileOff reads nothing when monitoring is off, though the
+// pointer watch still runs for the bar and the card.
+func TestNoGestureWhileOff(t *testing.T) {
+	_, m := selectingMonitor(t, "bar", "attention works")
+	m.running = false
+	at := mygo.Point{X: 100, Y: 200}
+	m.pointer = func() (mygo.Point, bool) { return at, true }
+	now := time.Now()
+	m.watchMouse(true, now, false)
+	at = mygo.Point{X: 200, Y: 200}
+	if _, ok := m.watchMouse(false, now.Add(400*time.Millisecond), false); ok {
+		t.Error("a drag counted as a selection with monitoring off")
+	}
+}
+
+// TestPressAwayClosesTheCardWithMonitoringOff keeps the card from staying up
+// when monitoring is off: the pointer watch still sees the press beside it.
+func TestPressAwayClosesTheCardWithMonitoringOff(t *testing.T) {
 	a := newApp(loadConfig())
-	a.askLongText("a long selection", "Safari", "")
+	testProvider(t, a)
+	sys := &fakeDesktop{app: desktop.App{PID: 7, Name: "Safari"}}
+	m := newMonitor(a, sys)
+	a.monitor = m
+	a.openResultCard(barSelection{Text: "The study shows that attention works.", App: "Safari", PID: 7}, false)
+	if a.currentCard() == nil {
+		t.Fatal("no card")
+	}
 
-	a.prepend(&item{Text: "next"})
+	now := time.Now()
+	m.tick(now) // the button is up: the card stays
+	if a.currentCard() == nil {
+		t.Fatal("the card closed with no press")
+	}
+	sys.mouseDown = true
+	m.tick(now.Add(pointerEvery))
+	if a.currentCard() != nil {
+		t.Error("a press away from the card left it up")
+	}
+}
 
-	a.mu.Lock()
-	p := a.longText
-	a.mu.Unlock()
-	if p != nil {
-		t.Errorf("prompt = %+v, want it dropped by the next translation", *p)
+// TestOtherAppClosesTheCardWithMonitoringOff takes the card away when
+// another app comes to the front, monitoring on or off.
+func TestOtherAppClosesTheCardWithMonitoringOff(t *testing.T) {
+	a := newApp(loadConfig())
+	testProvider(t, a)
+	sys := &fakeDesktop{app: desktop.App{PID: 7, Name: "Safari"}}
+	m := newMonitor(a, sys)
+	a.openResultCard(barSelection{Text: "The study shows that attention works.", App: "Safari", PID: 7}, false)
+
+	m.tick(time.Now())
+	if a.currentCard() == nil {
+		t.Fatal("the card closed while its app was in front")
+	}
+	sys.app = desktop.App{PID: 99, Name: "Notes"}
+	m.tick(time.Now().Add(frontEvery))
+	if a.currentCard() != nil {
+		t.Error("the card stayed after another app came forward")
+	}
+}
+
+// TestClipboardAnswersAtThePointer opens the card for text that came from
+// outside a selection, and keeps where it came from for the history.
+func TestClipboardAnswersAtThePointer(t *testing.T) {
+	a := newApp(loadConfig())
+	testProvider(t, a)
+	a.answerAtPointer("The study shows that attention works.", "", "paste")
+
+	card := a.currentCard()
+	if card == nil {
+		t.Fatal("no card")
+	}
+	if card.Item.Source != "paste" || !card.Item.inCard {
+		t.Errorf("item source=%q inCard=%v", card.Item.Source, card.Item.inCard)
 	}
 }

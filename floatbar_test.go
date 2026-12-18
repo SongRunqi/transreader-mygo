@@ -13,7 +13,6 @@ import (
 // barMonitor is a monitor in bar mode over a fake app with text selected.
 func barMonitor(text string) (*app, *monitor) {
 	a := newApp(loadConfig())
-	a.cfg.ClipboardTranslateEnabled = false
 	a.cfg.SelectionAction = "bar"
 	a.cfg.AppFilterMode = "include"
 	a.cfg.IncludedApps = nil
@@ -23,7 +22,7 @@ func barMonitor(text string) (*app, *monitor) {
 		text: desktop.Text{Value: text, Role: "AXWebArea"},
 	}
 	m := newMonitor(a, sys)
-	m.lastApp = "Safari" // the first poll after a switch only records the app
+	m.running = true
 	return a, m
 }
 
@@ -31,9 +30,8 @@ func barMonitor(text string) (*app, *monitor) {
 // the bar up with the text, and translates nothing by itself.
 func TestBarOffersSelection(t *testing.T) {
 	a, m := barMonitor("The study shows that attention works.")
-	m.gestureAt = time.Now()
 
-	m.poll()
+	m.handle(selectionGesture{})
 
 	sel := a.currentBar()
 	if sel == nil || sel.Text != "The study shows that attention works." || sel.App != "Safari" || sel.PID != 7 {
@@ -44,68 +42,28 @@ func TestBarOffersSelection(t *testing.T) {
 	}
 }
 
-// TestBarNeedsAGesture keeps text that was selected all along from bringing
-// the bar up: only a selection just made does.
-func TestBarNeedsAGesture(t *testing.T) {
-	a, m := barMonitor("The study shows that attention works.")
-	m.gestureAt = time.Now().Add(-5 * time.Second)
-
-	m.poll()
-
-	if sel := a.currentBar(); sel != nil {
-		t.Fatalf("bar = %+v, want none without a gesture", sel)
-	}
-}
-
 // TestBarFollowsTheMonitorRules keeps the bar to where the monitor works: an
 // excluded app, or text that is not English, brings nothing up.
 func TestBarFollowsTheMonitorRules(t *testing.T) {
 	a, m := barMonitor("The study shows that attention works.")
 	a.cfg.AppFilterMode = "exclude"
 	a.cfg.ExcludedApps = []string{"Safari"}
-	m.gestureAt = time.Now()
-	m.poll()
+	m.handle(selectionGesture{})
 	if sel := a.currentBar(); sel != nil {
 		t.Errorf("bar in an excluded app: %+v", sel)
 	}
 
 	a, m = barMonitor("这是一段中文，不是英文")
-	m.gestureAt = time.Now()
-	m.poll()
+	m.handle(selectionGesture{})
 	if sel := a.currentBar(); sel != nil {
 		t.Errorf("bar for Chinese text: %+v", sel)
-	}
-}
-
-// TestBarReselectSameText brings the bar back for the same text selected
-// again, and not for the same selection seen on the next poll.
-func TestBarReselectSameText(t *testing.T) {
-	a, m := barMonitor("attention works")
-	m.gestureAt = time.Now()
-	m.poll()
-	if a.currentBar() == nil {
-		t.Fatal("no bar")
-	}
-	a.hideFloatBar()
-
-	m.poll() // the same selection, no new gesture
-	if sel := a.currentBar(); sel != nil {
-		t.Fatalf("bar came back without a new gesture: %+v", sel)
-	}
-
-	time.Sleep(2 * time.Millisecond)
-	m.gestureAt = time.Now()
-	m.poll()
-	if a.currentBar() == nil {
-		t.Fatal("selecting the same text again brought no bar")
 	}
 }
 
 // TestBarLeavesWithTheApp takes the bar away when another app comes in front.
 func TestBarLeavesWithTheApp(t *testing.T) {
 	a, m := barMonitor("attention works")
-	m.gestureAt = time.Now()
-	m.poll()
+	m.handle(selectionGesture{})
 	if a.currentBar() == nil {
 		t.Fatal("no bar")
 	}
@@ -301,20 +259,22 @@ func TestBarClearsTheSelection(t *testing.T) {
 // TestQuickDragIsAGesture counts a fast flick across words as a selection,
 // and a plain click on the same spot as none.
 func TestQuickDragIsAGesture(t *testing.T) {
-	press := func(m *monitor, sys *fakeDesktop, from, to mygo.Point) {
+	press := func(m *monitor, from, to mygo.Point) (selectionGesture, bool) {
 		at := from
 		m.pointer = func() (mygo.Point, bool) { return at, true }
-		sys.mouseDown = true
-		m.watchMouse()
+		now := time.Now()
+		m.watchMouse(true, now, true)
 		at = to
-		sys.mouseDown = false
-		m.watchMouse() // released at once: well under the 300 ms of a slow drag
+		// Released at once: well under the 300 ms of a slow drag.
+		return m.watchMouse(false, now.Add(40*time.Millisecond), true)
 	}
 
 	a, m := barMonitor("The study shows that attention works.")
-	sys := m.desktop.(*fakeDesktop)
-	press(m, sys, mygo.Point{X: 100, Y: 200}, mygo.Point{X: 160, Y: 202})
-	m.poll()
+	g, ok := press(m, mygo.Point{X: 100, Y: 200}, mygo.Point{X: 160, Y: 202})
+	if !ok {
+		t.Fatal("a quick drag was no gesture")
+	}
+	m.handle(g)
 	sel := a.currentBar()
 	if sel == nil {
 		t.Fatal("no bar after a quick drag")
@@ -323,12 +283,9 @@ func TestQuickDragIsAGesture(t *testing.T) {
 		t.Errorf("bar at %+v (known %v), want where the drag ended", sel.At, sel.HasPoint)
 	}
 
-	a, m = barMonitor("The study shows that attention works.")
-	sys = m.desktop.(*fakeDesktop)
-	press(m, sys, mygo.Point{X: 100, Y: 200}, mygo.Point{X: 101, Y: 200})
-	m.poll()
-	if sel := a.currentBar(); sel != nil {
-		t.Errorf("bar after a plain click: %+v", sel)
+	_, m = barMonitor("The study shows that attention works.")
+	if _, ok := press(m, mygo.Point{X: 100, Y: 200}, mygo.Point{X: 101, Y: 200}); ok {
+		t.Error("a plain click counted as a selection")
 	}
 }
 
@@ -336,8 +293,7 @@ func TestQuickDragIsAGesture(t *testing.T) {
 func TestStatusSaysWhyNoBar(t *testing.T) {
 	a, m := barMonitor("这是一段中文，不是英文")
 	a.monitor = m
-	m.gestureAt = time.Now()
-	m.poll()
+	m.handle(selectionGesture{})
 	if r := a.statusReport(); r.LastDecision != "不是英文" || r.SelectionAction != "bar" || r.BarShowing {
 		t.Errorf("status = %q %q %v", r.LastDecision, r.SelectionAction, r.BarShowing)
 	}

@@ -42,10 +42,13 @@ func (a *app) writingAssist() {
 		}
 	}
 	if strings.TrimSpace(text) == "" {
-		// Nothing through the accessibility API: copy the selection instead.
+		// Nothing through the accessibility API: copy the selection
+		// instead, and put back what the clipboard held.
+		restore := a.keepClipboard()
 		if copied, err := a.desktop.CopySelection(app.PID); err == nil {
 			text = copied
 		}
+		restore()
 	}
 	text = strings.TrimSpace(text)
 	if text == "" {
@@ -88,7 +91,11 @@ func (a *app) writingAssist() {
 			}
 		}
 		if !pasted {
+			// The paste goes through the clipboard: put back what it held
+			// once the app has taken the text.
+			restore := a.keepClipboard()
 			_ = a.desktop.PasteText(app.PID, full)
+			time.AfterFunc(pasteSettle, restore)
 			pasted = true
 			printed = full
 		}
@@ -130,18 +137,20 @@ func (a *app) writingAssist() {
 	}
 }
 
-// translateClipboard translates the text on the clipboard.
+// translateClipboard translates the text on the clipboard, in the card at
+// the pointer.
 func (a *app) translateClipboard() {
 	text := strings.TrimSpace(mygo.Clipboard.ReadText())
 	if text == "" {
-		a.setStatus("剪贴板里没有文字")
+		a.announce("剪贴板里没有文字")
 		return
 	}
-	a.enqueue(text, "paste")
+	a.answerAtPointer(text, "", "paste")
 }
 
 // captureTranslate asks for a screen region, reads its text with Vision and
-// translates it.
+// translates it in the card where the region ends, which is where the
+// pointer let go of it.
 func (a *app) captureTranslate() {
 	if a.desktop == nil {
 		a.setStatus("截图翻译需要" + nativeName)
@@ -151,21 +160,21 @@ func (a *app) captureTranslate() {
 	a.setStatus("请框选要翻译的区域…")
 	go func() {
 		if err := a.desktop.ScreenCapture(path); err != nil {
-			a.setStatus("已取消截图")
+			a.announce("已取消截图")
 			return
 		}
 		text, err := a.desktop.OCRImage(path)
 		if err != nil {
-			a.setStatus("识别失败：" + err.Error())
+			a.announce("识别失败：" + err.Error())
 			return
 		}
 		text = strings.TrimSpace(text)
 		if text == "" {
-			a.setStatus("没有识别到文字")
+			a.announce("没有识别到文字")
 			return
 		}
 		log.Printf("capture: %d chars", len(text))
-		a.enqueue(text, "ocr")
+		a.answerAtPointer(text, "", "ocr")
 	}()
 }
 

@@ -58,7 +58,7 @@ func (a *app) openResultCard(sel barSelection, word bool) {
 		it = a.lookUpWordInCard(sel.Text, sel.App, sel.URL)
 	} else {
 		log.Printf("card: %d chars from %s", len(sel.Text), sel.App)
-		it = a.enqueueInCard(sel.Text)
+		it = a.enqueueInCard(sel.Text, sel.source())
 		a.noteSource(it, sel.App, sel.URL)
 	}
 	a.mu.Lock()
@@ -291,8 +291,8 @@ func (a *app) cardPressed() bool {
 	return false
 }
 
-// tickResultCard runs with each poll of the monitor: the card goes when
-// another app comes to the front.
+// tickResultCard runs with the pointer watch while the card shows: the card
+// goes when another app comes to the front.
 func (a *app) tickResultCard(front int) {
 	card := a.currentCard()
 	if card == nil {
@@ -950,9 +950,6 @@ func (a *app) copyCardTranslation(c *ui.Context, card *resultCard) {
 	if text == "" {
 		return
 	}
-	if a.monitor != nil {
-		a.monitor.noteOwnCopy(text)
-	}
 	c.Services().WriteClipboard(text)
 	time.AfterFunc(cardCopiedFor, func() {
 		a.mu.Lock()
@@ -1048,7 +1045,7 @@ func (a *app) retryResultCard(card *resultCard) {
 	if card.Word {
 		it = a.lookUpWordInCard(sel.Text, sel.App, sel.URL)
 	} else {
-		it = a.enqueueInCard(sel.Text)
+		it = a.enqueueInCard(sel.Text, sel.source())
 		a.noteSource(it, sel.App, sel.URL)
 	}
 	a.mu.Lock()

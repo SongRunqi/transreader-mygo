@@ -27,8 +27,11 @@ var providers = map[string]Provider{
 var defaultShortcuts = map[string]string{
 	"capture_translate": shortcutMods + "+t",
 	"toggle_window":     shortcutMods + "+w",
-	"toggle_pin":        shortcutMods + "+p",
-	"toggle_monitor":    shortcutMods + "+m",
+	// Pinning the window and switching the monitor have no shortcut until
+	// the reader gives them one: each toggle is a menu item away, and every
+	// default taken globally is one more chance to clash with another app.
+	"toggle_pin":        "",
+	"toggle_monitor":    "",
 	"enhance_translate": shortcutMods + "+e",
 	"paste_translate":   shortcutMods + "+v",
 }
@@ -67,14 +70,14 @@ type Config struct {
 	LongTextThreshold int               `json:"long_text_threshold"`
 
 	// Selection monitoring.
-	MonitorEnabled  bool     `json:"monitor_enabled"`
-	MonitorInterval int      `json:"monitor_interval"` // milliseconds
-	AppFilterMode   string   `json:"app_filter_mode"`  // "include" or "exclude"
-	IncludedApps    []string `json:"included_apps"`
-	ExcludedApps    []string `json:"excluded_apps"`
-	ExcludedURLs    []string `json:"excluded_urls"`
+	MonitorEnabled bool     `json:"monitor_enabled"`
+	AppFilterMode  string   `json:"app_filter_mode"` // "include" or "exclude"
+	IncludedApps   []string `json:"included_apps"`
+	ExcludedApps   []string `json:"excluded_apps"`
+	ExcludedURLs   []string `json:"excluded_urls"`
 	// SelectionAction is what a selection the monitor takes does: "bar"
-	// shows the selection bar beside it, "auto" translates it at once.
+	// shows the selection bar beside it, "auto" opens the result card
+	// beside it at once. Either way the answer shows where the text is.
 	SelectionAction string `json:"selection_action"`
 	// CardGrammarHidden keeps the grammar of the result card folded, as the
 	// reader last left it: some only want the translation there.
@@ -91,10 +94,9 @@ type Config struct {
 	NotifyOnLongOperation     bool `json:"notify_on_long_operation"`
 	LongOperationThresholdSec int  `json:"long_operation_threshold_seconds"`
 
-	ClipboardTranslateEnabled bool   `json:"clipboard_translate_enabled"`
-	DebugMode                 bool   `json:"debug_mode"`
-	Thinking                  *bool  `json:"thinking"`
-	VocabFile                 string `json:"vocab_file"`
+	DebugMode bool   `json:"debug_mode"`
+	Thinking  *bool  `json:"thinking"`
+	VocabFile string `json:"vocab_file"`
 
 	// WritingReviewEnabled keeps the grammar fixes made by the writing assist,
 	// which are the clearest evidence of the grammar the user gets wrong. It is
@@ -129,7 +131,6 @@ func loadConfig() *Config {
 		Shortcuts:         map[string]string{},
 		Port:              15487,
 		LongTextThreshold: 500,
-		MonitorInterval:   500,
 		AppFilterMode:     "include",
 		SelectionAction:   "bar",
 		VocabFile:         filepath.Join(configDir(), "vocab.canvas"),
@@ -150,6 +151,7 @@ func loadConfig() *Config {
 	if cfg.SelectionAction != "auto" {
 		cfg.SelectionAction = "bar"
 	}
+	migrateShortcuts(cfg.Shortcuts)
 	for k, v := range defaultShortcuts {
 		if _, ok := cfg.Shortcuts[k]; !ok {
 			cfg.Shortcuts[k] = v
@@ -171,7 +173,6 @@ func (c *Config) save() error {
 	raw["display_mode"] = c.DisplayMode
 	raw["shortcuts"] = c.Shortcuts
 	raw["monitor_enabled"] = c.MonitorEnabled
-	raw["monitor_interval"] = c.MonitorInterval
 	raw["app_filter_mode"] = c.AppFilterMode
 	raw["included_apps"] = c.IncludedApps
 	raw["excluded_apps"] = c.ExcludedApps
@@ -188,7 +189,6 @@ func (c *Config) save() error {
 	raw["notifications_enabled"] = c.NotificationsEnabled
 	raw["notify_on_error"] = c.NotifyOnError
 	raw["notify_on_translation_done"] = c.NotifyOnTranslationDone
-	raw["clipboard_translate_enabled"] = c.ClipboardTranslateEnabled
 	raw["thinking"] = c.Thinking != nil && *c.Thinking
 	raw["writing_review_enabled"] = c.WritingReviewEnabled
 	out, err := json.MarshalIndent(raw, "", "  ")
@@ -277,6 +277,27 @@ func (c *Config) appsExcluded() bool { return c.AppFilterMode == "exclude" }
 
 // shortcut returns the saved shortcut for an action, defaulting to the
 // built-in one.
+// oldDefaultShortcuts are the shortcuts earlier versions gave, which a config
+// saved by them still holds: the system and common apps use several of them.
+var oldDefaultShortcuts = map[string]string{
+	"capture_translate": oldShortcutMods + "+t",
+	"toggle_window":     oldShortcutMods + "+w",
+	"toggle_pin":        oldShortcutMods + "+p",
+	"toggle_monitor":    oldShortcutMods + "+m",
+	"enhance_translate": oldShortcutMods + "+e",
+	"paste_translate":   oldShortcutMods + "+v",
+}
+
+// migrateShortcuts moves a shortcut still set to an earlier version's default
+// to today's. One the reader recorded themselves stays.
+func migrateShortcuts(saved map[string]string) {
+	for action, old := range oldDefaultShortcuts {
+		if have, ok := saved[action]; ok && strings.EqualFold(strings.TrimSpace(have), old) {
+			saved[action] = defaultShortcuts[action]
+		}
+	}
+}
+
 func (c *Config) shortcut(action string) string {
 	if s := strings.TrimSpace(c.Shortcuts[action]); s != "" {
 		return s
