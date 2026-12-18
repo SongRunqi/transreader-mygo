@@ -1,6 +1,7 @@
 package main
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/egoist/mygo"
@@ -147,12 +148,13 @@ func TestResultCardShowsWord(t *testing.T) {
 	it.Status = "done"
 	a.mu.Unlock()
 	tt.Frame()
-	for _, want := range []string{"presence", "存在；出席", "朗读原文", "在主窗口展开"} {
+	for _, want := range []string{"presence", "存在；出席", "播放发音", "在主窗口展开"} {
 		if !tt.HasText(want) {
 			t.Errorf("word card lacks %q: %q", want, tt.Texts())
 		}
 	}
-	if tt.HasText("复制译文") || tt.HasText("查询中…") {
+	// The head has the word's own speaker, so the footer does not repeat it.
+	if tt.HasText("复制译文") || tt.HasText("查询中…") || tt.HasText("朗读原文") {
 		t.Errorf("word card: %q", tt.Texts())
 	}
 }
@@ -242,5 +244,79 @@ func TestCardOrigin(t *testing.T) {
 	}
 	if h := cardHeight(2000, area); h != cardMaxH {
 		t.Errorf("height = %d, want %d", h, cardMaxH)
+	}
+}
+
+// TestResultCardFoldsTreeParts checks that the card's tree starts with its
+// top-level parts folded, since the sentence above it shows every word: a
+// part with children shows its role and meaning, and opens on a click.
+func TestResultCardFoldsTreeParts(t *testing.T) {
+	a := textCardApp(t)
+	tt := ui.NewTester(a.resultCardView, cardTextW, cardMaxH)
+	if !tt.HasText("▶ 表语 不是赢而是学习") {
+		t.Errorf("the 表语 part is not folded with its meaning: %q", tt.Texts())
+	}
+	if tt.HasText("(不定式) not to win 不是赢 ") {
+		t.Errorf("a folded part shows its children: %q", tt.Texts())
+	}
+	if err := tt.Click("▶ 表语 不是赢而是学习"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !tt.HasText("(不定式) not to win 不是赢 ") {
+		t.Errorf("the part did not open: %q", tt.Texts())
+	}
+
+	// The main window's tree still starts open.
+	a.items[0].Source = "paste"
+	tm := ui.NewTester(a.view, 900, 700)
+	if !tm.HasText("(不定式) but to learn 而是学习 ") {
+		t.Errorf("the main window's tree is folded too: %q", tm.Texts())
+	}
+}
+
+// TestResultCardButtonsFollowTheState checks that 复制译文 waits for the
+// Chinese, and that a failed translation offers 重试, which asks again in the
+// same card.
+func TestResultCardButtonsFollowTheState(t *testing.T) {
+	a := textCardApp(t)
+	a.client, _ = newChatClient(a.cfg) // the retry asks a provider that is not set up
+	it := a.card.Item
+	it.cards, it.Status = nil, "loading"
+	tt := ui.NewTester(a.resultCardView, cardTextW, cardMaxH)
+	if tt.HasText("复制译文") || tt.HasText("重试") {
+		t.Errorf("loading card: %q", tt.Texts())
+	}
+
+	it.Status, it.Err = "error", "请求超时"
+	tt.Frame()
+	if !tt.HasText("翻译失败：请求超时") || !tt.HasText("重试") || tt.HasText("复制译文") {
+		t.Errorf("failed card: %q", tt.Texts())
+	}
+	if err := tt.Click("重试"); err != nil {
+		t.Fatal(err)
+	}
+	card := a.currentCard()
+	if card == nil || card.Item == it || card.Item.Text != it.Text || !card.Item.inCard {
+		t.Fatalf("重试 did not ask again in the card: %+v", card)
+	}
+	a.cancelAll()
+}
+
+// TestResultCardSaysWhenMoreIsBelow checks the line under a body taller than
+// the card shows.
+func TestResultCardSaysWhenMoreIsBelow(t *testing.T) {
+	a := textCardApp(t)
+	tt := ui.NewTester(a.resultCardView, cardTextW, cardMaxH)
+	if tt.HasText("下面还有内容") {
+		t.Errorf("a short card says more is below: %q", tt.Texts())
+	}
+	s := cardTestSentence()
+	s.Tip = strings.Repeat("这是一条很长的讲解。", 80)
+	a.card.Item.cards[0].s = s
+	tt.Frame()
+	tt.Frame()
+	if !tt.HasText("下面还有内容") {
+		t.Errorf("a long card does not say more is below: %q", tt.Texts())
 	}
 }

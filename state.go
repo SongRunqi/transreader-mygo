@@ -135,6 +135,11 @@ type app struct {
 	cardWin atomic.Pointer[mygo.Window]
 	// cardH is the card's height as its view last measured it, 0 before.
 	cardH int
+	// cardScroll is where the card's body is scrolled to.
+	cardScroll ui.ScrollState
+	// treeFoldTop starts the tree's top-level parts folded, as the card
+	// draws it: the sentence above it already shows every word.
+	treeFoldTop bool
 }
 
 // longTextPrompt is one selection waiting for a yes on the long-text
