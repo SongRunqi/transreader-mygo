@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/url"
 	"strconv"
 	"strings"
@@ -34,21 +33,20 @@ type settingsState struct {
 	// TreeExpanded opens the result card's grammar tree to its second level.
 	TreeExpanded bool
 
-	Monitor        bool
-	MonitorSeconds float64
-	AppMode        int // 0 include, 1 exclude
-	SelectAction   int // 0 the selection bar, 1 translate at once
-	Apps           []string
-	ExcludedApps   []string
-	AppChoices     []string
-	AppPicker      bool
-	AppQuery       string
-	URLs           []string
-	URLDraft       string
-	URLError       string
-	Pages          []pageChoice
-	PagePicker     bool
-	PageStatus     string
+	Monitor      bool
+	AppMode      int // 0 include, 1 exclude
+	SelectAction int // 0 the selection bar, 1 the result card at once
+	Apps         []string
+	ExcludedApps []string
+	AppChoices   []string
+	AppPicker    bool
+	AppQuery     string
+	URLs         []string
+	URLDraft     string
+	URLError     string
+	Pages        []pageChoice
+	PagePicker   bool
+	PageStatus   string
 
 	ProxyEnabled   bool
 	ProxyType      int // 0 http, 1 socks5
@@ -132,7 +130,7 @@ func (a *app) settingsSections() []settingsSection {
 			[]string{"翻译卡片", "阅读模式", "分析模式", "语法树默认展开", "划词结果卡"}},
 		{"shortcuts", "快捷键", "在任何应用里都能用的全局快捷键。", lineIconKeyboard, shortcutWords},
 		{"monitor", "划词", "在别的应用里选中文字时，TransReader 怎么接手。", lineIconCursor,
-			[]string{"划词监控", "选中文字后", "检测间隔", "应用范围", "应用", "网址", "排除"}},
+			[]string{"划词监控", "选中文字后", "应用范围", "应用", "网址", "排除"}},
 		{"cli", "命令行与 Skill", "在终端和 Agent 里用 TransReader。", lineIconTerminal,
 			[]string{"记录写作纠错", "命令行工具", "Skill"}},
 	}
@@ -166,10 +164,6 @@ func (a *app) formFromConfig() settingsState {
 	if a.cfg.DisplayMode == "analyze" {
 		display = 1
 	}
-	interval := float64(a.cfg.MonitorInterval) / 1000
-	if interval <= 0 {
-		interval = 0.5
-	}
 	appMode := 0
 	if a.cfg.appsExcluded() {
 		appMode = 1
@@ -191,33 +185,32 @@ func (a *app) formFromConfig() settingsState {
 		portText = strconv.Itoa(a.cfg.ProxyPort)
 	}
 	return settingsState{
-		Section:        "provider",
-		Provider:       a.cfg.provider().Name,
-		Providers:      keys,
-		APIKey:         a.cfg.apiKey(),
-		Model:          a.cfg.CustomModels[a.cfg.providerName()],
-		DisplayMode:    display,
-		TreeExpanded:   a.cfg.CardTreeExpanded,
-		Monitor:        a.cfg.MonitorEnabled,
-		MonitorSeconds: interval,
-		AppMode:        appMode,
-		SelectAction:   selectAction,
-		Apps:           append([]string(nil), a.cfg.IncludedApps...),
-		ExcludedApps:   append([]string(nil), a.cfg.ExcludedApps...),
-		AppChoices:     a.runningAppChoices(),
-		URLs:           append([]string(nil), a.cfg.ExcludedURLs...),
-		ProxyEnabled:   a.cfg.ProxyEnabled,
-		ProxyType:      map[string]int{"http": 0, "socks5": 1}[a.cfg.ProxyType],
-		ProxyHost:      a.cfg.ProxyHost,
-		ProxyPort:      float64(a.cfg.ProxyPort),
-		ProxyPortText:  portText,
-		ProxyAuth:      a.cfg.ProxyUsername != "" || a.cfg.ProxyPassword != "",
-		ProxyUser:      a.cfg.ProxyUsername,
-		ProxyPass:      a.cfg.ProxyPassword,
-		Shortcuts:      shortcuts,
-		Shake:          map[string]uint64{},
-		AutoUpdate:     updaterReady && updater.AutomaticChecks(),
-		WritingReview:  a.cfg.WritingReviewEnabled,
+		Section:       "provider",
+		Provider:      a.cfg.provider().Name,
+		Providers:     keys,
+		APIKey:        a.cfg.apiKey(),
+		Model:         a.cfg.CustomModels[a.cfg.providerName()],
+		DisplayMode:   display,
+		TreeExpanded:  a.cfg.CardTreeExpanded,
+		Monitor:       a.cfg.MonitorEnabled,
+		AppMode:       appMode,
+		SelectAction:  selectAction,
+		Apps:          append([]string(nil), a.cfg.IncludedApps...),
+		ExcludedApps:  append([]string(nil), a.cfg.ExcludedApps...),
+		AppChoices:    a.runningAppChoices(),
+		URLs:          append([]string(nil), a.cfg.ExcludedURLs...),
+		ProxyEnabled:  a.cfg.ProxyEnabled,
+		ProxyType:     map[string]int{"http": 0, "socks5": 1}[a.cfg.ProxyType],
+		ProxyHost:     a.cfg.ProxyHost,
+		ProxyPort:     float64(a.cfg.ProxyPort),
+		ProxyPortText: portText,
+		ProxyAuth:     a.cfg.ProxyUsername != "" || a.cfg.ProxyPassword != "",
+		ProxyUser:     a.cfg.ProxyUsername,
+		ProxyPass:     a.cfg.ProxyPassword,
+		Shortcuts:     shortcuts,
+		Shake:         map[string]uint64{},
+		AutoUpdate:    updaterReady && updater.AutomaticChecks(),
+		WritingReview: a.cfg.WritingReviewEnabled,
 	}
 }
 
@@ -590,7 +583,7 @@ func (s *setCtx) shortcutsPage() {
 			s.shortcutRow(i)
 		}
 	})
-	ui.Text(c, "点一下组合键，再按下新的；Esc 取消，Delete 恢复默认。").
+	ui.Text(c, "点一下组合键，再按下新的；Esc 取消，Delete 恢复默认。置顶和划词开关默认不设，菜单栏里也能切换。").
 		FontSize(11.5).TextColor(pal.muted).PaddingStart(4)
 }
 
@@ -607,20 +600,10 @@ func (s *setCtx) monitorPage() {
 	})
 	s.reveal("monitor-options", form.Monitor, func() {
 		s.card(func() {
-			s.row("选中文字后", "", func() {
-				if pillSegmented(c, pal, &form.SelectAction, 220, "显示操作条", "直接翻译").Changed() {
+			s.row("选中文字后", "很长的一段总是先显示操作条。", func() {
+				if pillSegmented(c, pal, &form.SelectAction, 220, "显示操作条", "直接出结果").Changed() {
 					a.commitSettings()
 				}
-			})
-			s.row("检测间隔", "越短越灵敏，也更费电。", func() {
-				if ui.Slider(c, &form.MonitorSeconds, 0.1, 5).Width(170).Label("检测间隔").Changed() {
-					form.MonitorSeconds = float64(int(form.MonitorSeconds*10+0.5)) / 10
-					if int(form.MonitorSeconds*1000+0.5) != a.cfg.MonitorInterval {
-						a.commitSettings()
-					}
-				}
-				ui.Text(c, fmt.Sprintf("%.1f 秒", form.MonitorSeconds)).FontSize(12).
-					FontFeatures("tnum").TextColor(pal.text).Width(46).TextAlign(ui.End)
 			})
 		})
 		s.card(func() {
@@ -1081,7 +1064,6 @@ func (a *app) applySettings(form settingsState) {
 	}
 	a.cfg.CardTreeExpanded = form.TreeExpanded
 	a.cfg.MonitorEnabled = form.Monitor
-	a.cfg.MonitorInterval = int(form.MonitorSeconds*1000 + 0.5)
 	if form.SelectAction == 1 {
 		if a.cfg.SelectionAction != "auto" {
 			a.hideFloatBar()

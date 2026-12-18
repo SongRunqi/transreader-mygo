@@ -11,7 +11,6 @@ import (
 type statusReport struct {
 	MonitorEnabled  bool     `json:"monitor_enabled"`
 	MonitorRunning  bool     `json:"monitor_running"`
-	MonitorInterval int      `json:"monitor_interval_ms"`
 	Accessibility   bool     `json:"accessibility"`
 	ScreenRecording bool     `json:"screen_recording"`
 	NativeModule    bool     `json:"native_module"`
@@ -31,7 +30,6 @@ type statusReport struct {
 func (a *app) statusReport() statusReport {
 	report := statusReport{
 		MonitorEnabled:  a.cfg.MonitorEnabled,
-		MonitorInterval: a.cfg.MonitorInterval,
 		AppFilterMode:   a.cfg.AppFilterMode,
 		IncludedApps:    a.cfg.IncludedApps,
 		ExcludedApps:    a.cfg.ExcludedApps,

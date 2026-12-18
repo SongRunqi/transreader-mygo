@@ -16,6 +16,9 @@ func shortcutProblems(list []shortcutSetting) []string {
 	seen := map[string]int{}
 	any := false
 	for i, sc := range list {
+		if strings.TrimSpace(sc.Accel) == "" {
+			continue // not set: nothing to bind, nothing to clash
+		}
 		acc, ok := accelerator(strings.TrimSpace(sc.Accel))
 		if !ok {
 			problems[i] = "无法识别，例如 " + shortcutMods + "+t"
@@ -55,7 +58,11 @@ func (s *setCtx) shortcutRow(i int) {
 			holder.Transition(ui.ElementTransition{Duration: 160 * time.Millisecond,
 				Enter: &ui.Motion{Opacity: 0, Scale: 0.6}, Exit: &ui.Motion{Opacity: 0, Scale: 0.6}})
 			holder.Children(func() {
-				if s.iconButton(lineIconReset, "恢复默认 "+shortcutDisplay(def)) {
+				tip := "恢复默认 " + shortcutDisplay(def)
+				if def == "" {
+					tip = "恢复默认：不设快捷键"
+				}
+				if s.iconButton(lineIconReset, tip) {
 					a.stopRecording()
 					sc.Accel = def
 					form.Conflict = shortcutConflict{}
@@ -179,6 +186,10 @@ func (s *setCtx) recordKey(i int, ev ui.InputEvent) bool {
 	}
 	if reservedShortcut(accel) {
 		s.reject(sc.Action, shortcutDisplay(accel)+" 是系统常用的组合，换一个吧")
+		return true
+	}
+	if why := systemShortcutProblem(accel); why != "" {
+		s.reject(sc.Action, shortcutDisplay(accel)+" "+why)
 		return true
 	}
 	a.stopRecording()

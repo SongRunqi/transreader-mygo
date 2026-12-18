@@ -10,8 +10,13 @@ import (
 // This file and platform_windows.go hold what differs between macOS and
 // Windows in the app's own code; the rest is shared. macOS keeps what it had.
 
-// shortcutMods is the pair of modifiers the default shortcuts use.
-const shortcutMods = "option+cmd"
+// shortcutMods are the modifiers the default shortcuts use. Option+Command
+// alone clashes with the system and with Finder and Safari (⌥⌘W closes every
+// window, ⌥⌘V moves a file, ⌥⌘M minimizes all), so Control joins them.
+const shortcutMods = "ctrl+option+cmd"
+
+// oldShortcutMods are the modifiers earlier versions' defaults used.
+const oldShortcutMods = "option+cmd"
 
 // shortcutSymbols maps the config's modifier names to the symbols macOS
 // shows, written with no separator, as "⌥⌘T".
@@ -23,6 +28,39 @@ var shortcutSymbols = map[string]string{
 }
 
 const shortcutSeparator = ""
+
+// macShortcuts are Option+Command combinations that macOS, Finder or Safari
+// already use, which a global shortcut would take from them.
+var macShortcuts = map[string]string{
+	"option+cmd+w":      "会关掉所有窗口（Finder 和多数应用）",
+	"option+cmd+m":      "会最小化所有窗口",
+	"option+cmd+h":      "会隐藏其他应用",
+	"option+cmd+d":      "会显示或隐藏程序坞",
+	"option+cmd+escape": "会打开强制退出",
+	"option+cmd+space":  "会打开 Finder 搜索",
+	"option+cmd+v":      "在 Finder 里是移动文件",
+	"option+cmd+t":      "在 Finder 里是显示或隐藏工具栏",
+	"option+cmd+p":      "在 Finder 里是显示或隐藏路径栏",
+	"option+cmd+s":      "在 Finder 里是显示或隐藏边栏",
+	"option+cmd+i":      "在 Finder 里是显示检查器",
+	"option+cmd+l":      "在 Safari 里是打开下载列表",
+	"option+cmd+e":      "在 Safari 里是清空缓存",
+}
+
+// systemShortcutProblem says why a combination is one the system or a common
+// app already uses, or "" when it is free.
+func systemShortcutProblem(accel string) string {
+	want, ok := accelerator(accel)
+	if !ok {
+		return ""
+	}
+	for combo, why := range macShortcuts {
+		if have, _ := accelerator(combo); have == want {
+			return why + "，换一个吧"
+		}
+	}
+	return ""
+}
 
 // hasPermissions is true where the app needs the user to grant permissions:
 // macOS asks for Accessibility and Screen Recording.
