@@ -3,6 +3,7 @@ package main
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -115,15 +116,83 @@ func TestResultCardCopiesTranslation(t *testing.T) {
 }
 
 // TestResultCardShowsSeveralSentences shows each sentence's English when the
-// selection had more than one, so the reader can tell them apart.
+// selection had more than one, so the reader can tell them apart, and says
+// what the sentence being written is waiting for.
 func TestResultCardShowsSeveralSentences(t *testing.T) {
 	a := textCardApp(t)
-	a.card.Item.cards = append(a.card.Item.cards, &cardPart{s: Sentence{EN: "It takes time.", ZH: "这需要时间"}})
+	next := &cardPart{s: Sentence{EN: "It takes time."}}
+	a.card.Item.cards = append(a.card.Item.cards, next)
 	a.card.Item.Status = "loading"
 	tt := ui.NewTester(a.resultCardView, cardTextW, cardMaxH)
-	for _, want := range []string{"The goal is not to win but to learn.", "It takes time.", "这需要时间", "翻译中…"} {
+	for _, want := range []string{"The goal is not to win but to learn.", "It takes time.", "翻译中…"} {
 		if !tt.HasText(want) {
 			t.Errorf("card lacks %q: %q", want, tt.Texts())
+		}
+	}
+
+	next.s.ZH = "这需要时间"
+	tt.Frame()
+	for _, want := range []string{"这需要时间", "分析语法…"} {
+		if !tt.HasText(want) {
+			t.Errorf("card lacks %q once the Chinese is in: %q", want, tt.Texts())
+		}
+	}
+}
+
+// TestResultCardStreams checks the card while a sentence streams in: the
+// selection stays until the Chinese starts, rather than a blank card while
+// the model writes the English, and the grammar shows as it is written
+// rather than all at once at the end.
+func TestResultCardStreams(t *testing.T) {
+	t.Setenv("TR_CONFIG_DIR", t.TempDir())
+	a := newTestApp()
+	sel := "The goal is not to win but to learn."
+	part := &cardPart{s: Sentence{EN: "The goal is not"}}
+	it := &item{ID: 7, Kind: kindTranslation, Text: sel, Source: "selection", Status: "loading", inCard: true,
+		cards: []*cardPart{part}}
+	a.card = &resultCard{Sel: barSelection{Text: sel}, Item: it}
+	tt := ui.NewTester(a.resultCardView, cardTextW, cardMaxH)
+	if !tt.HasText(sel) || !tt.HasText("翻译中…") {
+		t.Errorf("card while the English streams: %q", tt.Texts())
+	}
+
+	part.s.EN, part.s.ZH = sel, "目标不是赢，"
+	tt.Frame()
+	if !tt.HasText("目标不是赢，") || tt.HasText(sel) {
+		t.Errorf("card once the Chinese starts: %q", tt.Texts())
+	}
+
+	part.s.ZH = "目标不是赢，而是学习。"
+	part.s.Structure, part.s.Tense = "主系表", "一般现在时"
+	part.s.Analysis.Chunks = []Chunk{{Role: "主语", EN: "The goal", ZH: "目标"}}
+	tt.Frame()
+	for _, want := range []string{"语法结构", "主系表", "分析语法…"} {
+		if !tt.HasText(want) {
+			t.Errorf("card lacks %q while the grammar streams: %q", want, tt.Texts())
+		}
+	}
+}
+
+// TestStreamingIntoTheCardSparesTheMainWindow checks that a translation
+// streaming into the card redraws the main window only a few times a second.
+func TestStreamingIntoTheCardSparesTheMainWindow(t *testing.T) {
+	t.Setenv("TR_CONFIG_DIR", t.TempDir())
+	a := newTestApp()
+	start := time.Now()
+	steps := []struct {
+		after time.Duration
+		due   bool
+	}{
+		{0, true},
+		{10 * time.Millisecond, false},
+		{mainStreamEvery - time.Millisecond, false},
+		{mainStreamEvery, true},
+		{mainStreamEvery + 50*time.Millisecond, false},
+		{2 * mainStreamEvery, true},
+	}
+	for _, step := range steps {
+		if got := a.mainRedrawDue(start.Add(step.after)); got != step.due {
+			t.Errorf("redraw due %v in: %v, want %v", step.after, got, step.due)
 		}
 	}
 }
@@ -228,20 +297,48 @@ func TestRoleUnderlined(t *testing.T) {
 	}
 }
 
-// TestCardOrigin checks where the card goes: under the selection's end, or
-// over it near the bottom of the screen, and inside the work area.
-func TestCardOrigin(t *testing.T) {
+// TestCardBounds checks where the card goes, under the selection's end or
+// over it near the bottom of the screen, and that it keeps that side as it
+// grows, without moving across the selection or off the work area.
+func TestCardBounds(t *testing.T) {
 	area := mygo.Rectangle{X: 0, Y: 25, Width: 1440, Height: 875}
+	bottom := area.Y + area.Height - 4
+
 	sel := barSelection{At: mygo.Point{X: 400, Y: 300}, HasPoint: true}
-	x, y := cardOrigin(sel, sel.At, cardTextW, 300, area)
-	if x != 400+barOffsetX || y != 300+barLineHalf+barClearance {
-		t.Errorf("card at %d,%d", x, y)
+	var anchor cardAnchor
+	small := cardBounds(sel, sel.At, cardTextW, 0, area, &anchor)
+	top := 300 + barLineHalf + barClearance
+	if small.X != 400+barOffsetX || small.Y != top || small.Height != cardStartH {
+		t.Errorf("new card at %+v", small)
 	}
+	grown := cardBounds(sel, sel.At, cardTextW, 500, area, &anchor)
+	if grown.Y != top || grown.Height != 500 {
+		t.Errorf("grown card at %+v, want its top kept at %d", grown, top)
+	}
+
+	// Near the bottom it goes over the selection and grows upwards.
 	sel.At = mygo.Point{X: 1300, Y: 800}
-	x, y = cardOrigin(sel, sel.At, cardTextW, 300, area)
-	if y+300 > 800-barLineHalf || x+cardTextW > 1440-4 {
-		t.Errorf("card at %d,%d runs over the selection or off the screen", x, y)
+	anchor = cardAnchor{}
+	small = cardBounds(sel, sel.At, cardTextW, 0, area, &anchor)
+	edge := 800 - barLineHalf - barClearance
+	if small.Y+small.Height != edge || small.X+cardTextW > 1440-4 {
+		t.Errorf("card near the bottom at %+v, want it to end at %d", small, edge)
 	}
+	grown = cardBounds(sel, sel.At, cardTextW, 500, area, &anchor)
+	if grown.Y+grown.Height != edge || grown.Height != 500 {
+		t.Errorf("grown card near the bottom at %+v", grown)
+	}
+
+	// With room for the planned height under the selection but not for the
+	// tallest card, it stays under it and stops at the edge of the screen.
+	sel.At = mygo.Point{X: 400, Y: 520}
+	anchor = cardAnchor{}
+	cardBounds(sel, sel.At, cardTextW, 0, area, &anchor)
+	tall := cardBounds(sel, sel.At, cardTextW, cardMaxH, area, &anchor)
+	if tall.Y != 520+barLineHalf+barClearance || tall.Y+tall.Height != bottom {
+		t.Errorf("tall card at %+v, want it under the selection down to %d", tall, bottom)
+	}
+
 	if h := cardHeight(2000, area); h != cardMaxH {
 		t.Errorf("height = %d, want %d", h, cardMaxH)
 	}
