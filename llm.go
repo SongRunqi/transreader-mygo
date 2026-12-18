@@ -5,12 +5,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/url"
 	"strings"
+	"syscall"
 	"time"
 
 	xproxy "golang.org/x/net/proxy"
@@ -91,10 +93,75 @@ type chatStreamChunk struct {
 	} `json:"error"`
 }
 
+// connDroppedMsg is what a request says when the connection to the provider
+// dropped twice before any answer came: once is retried quietly.
+const connDroppedMsg = "连不上翻译服务，已经重试过一次。网络恢复后点「重试」。"
+
+// connDroppedError is a request whose connection dropped again on its retry.
+type connDroppedError struct{ err error }
+
+func (e *connDroppedError) Error() string { return connDroppedMsg }
+func (e *connDroppedError) Unwrap() error { return e.err }
+
+type retryNoticeKey struct{}
+
+// withRetryNotice has stream call notice when it retries a request whose
+// connection dropped, so whoever waits on it can say so.
+func withRetryNotice(ctx context.Context, notice func()) context.Context {
+	return context.WithValue(ctx, retryNoticeKey{}, notice)
+}
+
+// isConnDrop reports whether err is the connection going away under the
+// request: a keep-alive connection the provider or a proxy closed while it
+// sat idle reads as EOF or a reset on the next request that uses it.
+func isConnDrop(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) ||
+		errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.EPIPE) ||
+		errors.Is(err, syscall.ECONNABORTED) {
+		return true
+	}
+	msg := err.Error()
+	for _, s := range []string{"EOF", "connection reset", "broken pipe", "server closed idle connection", "forcibly closed"} {
+		if strings.Contains(msg, s) {
+			return true
+		}
+	}
+	return false
+}
+
 // stream sends the conversation and calls onDelta for every text delta, until
 // the model finishes or ctx is cancelled. A lookup wants temp 0 — the same
 // word should read the same way every time — while prose wants a little slack.
+//
+// A connection that drops before any of the answer arrives is tried once
+// more on a fresh connection; once something has arrived, a retry would
+// write it twice, so the error stands.
 func (c *chatClient) stream(ctx context.Context, cfg *Config, system, user string, temp float64, onDelta func(string)) error {
+	delivered := false
+	deliver := func(s string) {
+		delivered = true
+		onDelta(s)
+	}
+	err := c.streamOnce(ctx, cfg, system, user, deliver)
+	if delivered || !isConnDrop(err) || ctx.Err() != nil {
+		return err
+	}
+	if notice, ok := ctx.Value(retryNoticeKey{}).(func()); ok && notice != nil {
+		notice()
+	}
+	c.http.CloseIdleConnections()
+	err = c.streamOnce(ctx, cfg, system, user, deliver)
+	if !delivered && isConnDrop(err) && ctx.Err() == nil {
+		return &connDroppedError{err: err}
+	}
+	return err
+}
+
+// streamOnce is one request of stream.
+func (c *chatClient) streamOnce(ctx context.Context, cfg *Config, system, user string, onDelta func(string)) error {
 	req0 := chatRequest{
 		Model: cfg.model(),
 		Messages: []chatMessage{
@@ -131,6 +198,7 @@ func (c *chatClient) stream(ctx context.Context, cfg *Config, system, user strin
 	}
 
 	reader := bufio.NewReaderSize(resp.Body, 64*1024)
+	got := false
 	for {
 		line, err := reader.ReadString('\n')
 		if len(line) > 0 {
@@ -147,6 +215,7 @@ func (c *chatClient) stream(ctx context.Context, cfg *Config, system, user strin
 					}
 					for _, choice := range chunk.Choices {
 						if choice.Delta.Content != "" {
+							got = true
 							onDelta(choice.Delta.Content)
 						}
 					}
@@ -155,6 +224,11 @@ func (c *chatClient) stream(ctx context.Context, cfg *Config, system, user strin
 		}
 		if err != nil {
 			if err == io.EOF {
+				if !got {
+					// The body ended before a word of the answer: the
+					// connection went, not the answer.
+					return io.ErrUnexpectedEOF
+				}
 				return nil
 			}
 			return err

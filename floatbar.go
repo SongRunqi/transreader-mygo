@@ -368,10 +368,14 @@ func floatButton(c *ui.Context, col barColors, look barLook, icon *ui.SVG, name,
 		AlignItems(ui.Center).Justify(ui.Center).Radius(barButtonW / 2).Cursor(ui.CursorPointer)
 	fg := col.icon
 	switch {
-	case look.press || el.Pressed():
+	// Only the monitor's pointer watch lights a button. The bar hides under
+	// the pointer after a click and shows somewhere else next time, so the
+	// window's own hover and press never see the pointer leave and would
+	// keep the button that was clicked last lit.
+	case look.press:
 		el.Background(col.pressed)
 		fg = col.onAccent
-	case look.hover || el.Hovered():
+	case look.hover:
 		el.Background(col.accent)
 		fg = col.onAccent
 	}

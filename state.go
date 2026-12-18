@@ -49,25 +49,33 @@ type item struct {
 	// inCard is set when the result card beside the selection shows the item:
 	// the main window then stays where it is until the reader asks for it.
 	inCard bool
+	// retrying is set while the request runs again after its connection
+	// dropped before any answer came.
+	retrying bool
 }
 
 // app is the state the window shows.
 type app struct {
-	cfg       *Config
-	client    *chatClient
-	desktop   desktop.System
-	store     *history
-	vocab     *vocab
-	monitor   *monitor
-	guide     *permissionGuide
-	explain   *explainState
-	wordDrag  wordDrag
-	wordPop   *wordPopState
-	audio     audioPlayer
-	demoStop  chan struct{}
-	scroll    ui.ScrollState
-	quitting  bool // the app is on its way out: let the windows close
-	scrollTop bool // a new block arrived: show it at the top
+	cfg      *Config
+	client   *chatClient
+	desktop  desktop.System
+	store    *history
+	vocab    *vocab
+	monitor  *monitor
+	guide    *permissionGuide
+	explain  *explainState
+	wordDrag wordDrag
+	wordPop  *wordPopState
+	// drawingCard is set while the result card's view builds: a pick, a
+	// looked-up word or a question made there belongs to the card, which
+	// draws it in its own flow, and the main window leaves it alone, though
+	// it may list the same sentence.
+	drawingCard bool
+	audio       audioPlayer
+	demoStop    chan struct{}
+	scroll      ui.ScrollState
+	quitting    bool // the app is on its way out: let the windows close
+	scrollTop   bool // a new block arrived: show it at the top
 
 	// what the tree is drawing, for the pieces that explain themselves
 	drawItem     *item
@@ -255,8 +263,15 @@ func (a *app) run(it *item) {
 	}()
 
 	shown := it.Source != "selection" || it.inCard
+	ctx = withRetryNotice(ctx, func() {
+		a.mu.Lock()
+		it.retrying = true
+		a.mu.Unlock()
+		a.refresh()
+	})
 	handle := func(u StreamUpdate) {
 		a.mu.Lock()
+		it.retrying = false
 		if u.Final != nil {
 			part := currentPart(it)
 			part.s = *u.Final
@@ -292,6 +307,7 @@ func (a *app) run(it *item) {
 	}
 
 	a.mu.Lock()
+	it.retrying = false
 	it.Elapsed = time.Since(it.Started)
 	switch {
 	case errors.Is(err, context.DeadlineExceeded):

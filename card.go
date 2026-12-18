@@ -64,6 +64,9 @@ func (a *app) sentenceCard(c *ui.Context, pal palette, it *item, part *cardPart,
 		tipBox(c, pal, s.Tip)
 	})
 
+	// A question about a phrase picked while the sentence still streams
+	// answers at once, as it does once it is done.
+	a.explainPanel(c, pal, card)
 	if !part.done {
 		return
 	}
@@ -74,6 +77,9 @@ func (a *app) sentenceCard(c *ui.Context, pal palette, it *item, part *cardPart,
 	selected := selectedText(card)
 	a.mu.Lock()
 	sel := a.selection
+	if sel != nil && sel.Card {
+		sel = nil // the card shows its own pick
+	}
 	if selected == "" && a.dismissedSel.sentence == s {
 		a.dismissedSel = dismissedText{}
 	}
@@ -87,7 +93,6 @@ func (a *app) sentenceCard(c *ui.Context, pal palette, it *item, part *cardPart,
 	if sel != nil && sel.Sentence == s && sel.From < 0 {
 		a.selectionBar(c, pal, card, sel)
 	}
-	a.explainPanel(c, pal, card)
 }
 
 // sentenceEN draws the English sentence word by word: each word lights up
@@ -105,6 +110,9 @@ func (a *app) sentenceEN(c *ui.Context, pal palette, it *item, s *Sentence, inde
 	// clickable: the space between words is the font's, and the lines are the
 	// same distance apart.
 	sel := a.currentSelection()
+	if sel != nil && sel.Card {
+		sel = nil // the card shows its own pick
+	}
 	spaceWidth, lineHeight, textHeight := wordMetrics(c)
 	padY := (lineHeight - textHeight) / 2
 	first := true
@@ -130,7 +138,7 @@ func (a *app) sentenceEN(c *ui.Context, pal palette, it *item, s *Sentence, inde
 						px, py, _ := w.PointerPosition()
 						ptrX, ptrY = boxes[i].X+px, boxes[i].Y+py
 					}
-					if a.wordDrag.highlights(i) || sel.covers(s, i) {
+					if a.wordDrag.lights(s, false, i) || sel.covers(s, i) {
 						w.Background(pal.primary.Alpha(0.18))
 					} else if w.Hovered() {
 						w.Background(pal.primary).TextColor(ui.Hex("#FFFFFF"))

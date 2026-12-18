@@ -234,6 +234,30 @@ func TestBarHoverFillsWithTheAccent(t *testing.T) {
 	}
 }
 
+// TestBarLightsNoButtonTheWindowStillThinksHovered: after a click the bar
+// hides under the pointer, so its window last saw the pointer over the button
+// that was clicked. Shown again for a new selection with the pointer away,
+// no button may be lit.
+func TestBarLightsNoButtonTheWindowStillThinksHovered(t *testing.T) {
+	a := newApp(loadConfig())
+	a.offerSelection(barSelection{Text: "attention works", App: "Safari", PID: 7})
+	sel := *a.currentBar()
+	slots := barSlots(sel)
+	tt := ui.NewTester(a.floatBarView, barWidth(sel), barHeight)
+	tt.Move(float32(slots[0].X+slots[0].W/2), float32(barHeight/2))
+	tt.Frame()
+	a.offerSelection(barSelection{Text: "attention works", App: "Safari", PID: 7})
+	tt.Frame()
+	col := barColorsFor(false)
+	img := tt.Image()
+	sx := float32(img.Bounds().Dx()) / float32(barWidth(sel))
+	c := img.RGBAAt(int(float32(slots[0].X+4)*sx), int(float32(barHeight/2)*sx))
+	got := ui.RGB(c.R, c.G, c.B)
+	if got == col.accent || got == col.pressed {
+		t.Fatalf("the first button is lit (%v) with the pointer away", got)
+	}
+}
+
 func TestBarClearsTheSelection(t *testing.T) {
 	sel := barSelection{
 		From: mygo.Point{X: 200, Y: 300}, HasFrom: true,

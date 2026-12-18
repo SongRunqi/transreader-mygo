@@ -31,6 +31,8 @@ type settingsState struct {
 	Model     string // the custom model; empty uses the provider's default
 
 	DisplayMode int // 0 read, 1 analyze
+	// TreeExpanded opens the result card's grammar tree to its second level.
+	TreeExpanded bool
 
 	Monitor        bool
 	MonitorSeconds float64
@@ -127,7 +129,7 @@ func (a *app) settingsSections() []settingsSection {
 		{"provider", "AI 服务商", "翻译用哪家的模型，以及它的 API Key。", lineIconSparkle,
 			[]string{"服务商", "API Key", "模型", "测试连接", "DeepSeek", "MiniMax", "GLM", "Kimi"}},
 		{"display", "显示", "翻译卡片先给你看什么。", lineIconCard,
-			[]string{"翻译卡片", "阅读模式", "分析模式"}},
+			[]string{"翻译卡片", "阅读模式", "分析模式", "语法树默认展开", "划词结果卡"}},
 		{"shortcuts", "快捷键", "在任何应用里都能用的全局快捷键。", lineIconKeyboard, shortcutWords},
 		{"monitor", "划词", "在别的应用里选中文字时，TransReader 怎么接手。", lineIconCursor,
 			[]string{"划词监控", "选中文字后", "检测间隔", "应用范围", "应用", "网址", "排除"}},
@@ -195,6 +197,7 @@ func (a *app) formFromConfig() settingsState {
 		APIKey:         a.cfg.apiKey(),
 		Model:          a.cfg.CustomModels[a.cfg.providerName()],
 		DisplayMode:    display,
+		TreeExpanded:   a.cfg.CardTreeExpanded,
 		Monitor:        a.cfg.MonitorEnabled,
 		MonitorSeconds: interval,
 		AppMode:        appMode,
@@ -534,6 +537,13 @@ func (s *setCtx) displayPage() {
 			}
 		})
 		ui.Box(c).Padding(4, 14, 14).Children(func() { displayPreview(c, pal, form.DisplayMode) })
+	})
+	s.card(func() {
+		s.row("语法树默认展开", "划词结果卡里的语法树打开时就展开到第二层；关掉只显示第一层。", func() {
+			if ui.Switch(c, &form.TreeExpanded).Label("语法树默认展开").Changed() {
+				a.commitSettings()
+			}
+		})
 	})
 }
 
@@ -1069,6 +1079,7 @@ func (a *app) applySettings(form settingsState) {
 	} else {
 		a.cfg.DisplayMode = "read"
 	}
+	a.cfg.CardTreeExpanded = form.TreeExpanded
 	a.cfg.MonitorEnabled = form.Monitor
 	a.cfg.MonitorInterval = int(form.MonitorSeconds*1000 + 0.5)
 	if form.SelectAction == 1 {

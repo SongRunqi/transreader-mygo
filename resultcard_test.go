@@ -59,17 +59,32 @@ func TestResultCardShowsTranslationAndGrammar(t *testing.T) {
 			t.Errorf("card lacks %q: %q", want, tt.Texts())
 		}
 	}
-	// One sentence: its English is what the reader selected, so it shows
-	// only once, underlined in the grammar, and not again above the Chinese.
-	n := 0
+	// The English shows once, word by word above the Chinese, as the main
+	// window has it: the grammar does not write it out again.
+	if got := cardWordsText(tt); got != "The goal is not to win but to learn." {
+		t.Errorf("the card's English reads %q: %q", got, tt.Texts())
+	}
+}
+
+// cardWordsText is the English the card shows as words, joined: the texts
+// from after the close mark up to the first Chinese.
+func cardWordsText(tt *ui.Tester) string {
+	var words []string
+	on := false
 	for _, s := range tt.Texts() {
-		if s == "The goal is not to win but to learn." {
-			n++
+		if s == "关闭" {
+			on = true
+			continue
 		}
+		if !on {
+			continue
+		}
+		if strings.ContainsFunc(s, func(r rune) bool { return r >= 0x4e00 && r <= 0x9fff }) {
+			break
+		}
+		words = append(words, s)
 	}
-	if n != 1 {
-		t.Errorf("the selected sentence shows %d times: %q", n, tt.Texts())
-	}
+	return strings.Join(words, " ")
 }
 
 // TestResultCardFoldsGrammar checks that the grammar folds, and stays folded
@@ -124,18 +139,23 @@ func TestResultCardShowsSeveralSentences(t *testing.T) {
 	a.card.Item.cards = append(a.card.Item.cards, next)
 	a.card.Item.Status = "loading"
 	tt := ui.NewTester(a.resultCardView, cardTextW, cardMaxH)
-	for _, want := range []string{"The goal is not to win but to learn.", "It takes time.", "翻译中…"} {
+	for _, want := range []string{"It", "takes", "time.", "翻译中 · 第 2/2 句"} {
 		if !tt.HasText(want) {
 			t.Errorf("card lacks %q: %q", want, tt.Texts())
 		}
 	}
 
+	// The status says the same while the sentence's grammar streams as while
+	// its Chinese does: it flipped between two labels.
 	next.s.ZH = "这需要时间"
 	tt.Frame()
-	for _, want := range []string{"这需要时间", "分析语法…"} {
+	for _, want := range []string{"这需要时间", "翻译中 · 第 2/2 句"} {
 		if !tt.HasText(want) {
 			t.Errorf("card lacks %q once the Chinese is in: %q", want, tt.Texts())
 		}
+	}
+	if tt.HasText("分析语法…") {
+		t.Errorf("the status changed its words: %q", tt.Texts())
 	}
 }
 
@@ -152,13 +172,15 @@ func TestResultCardStreams(t *testing.T) {
 		cards: []*cardPart{part}}
 	a.card = &resultCard{Sel: barSelection{Text: sel}, Item: it}
 	tt := ui.NewTester(a.resultCardView, cardTextW, cardMaxH)
-	if !tt.HasText(sel) || !tt.HasText("翻译中…") {
+	if cardWordsText(tt) != sel || !tt.HasText("翻译中…") {
 		t.Errorf("card while the English streams: %q", tt.Texts())
 	}
 
+	// The whole selection shows from the start, and stays when the Chinese
+	// starts under it rather than being replaced by it.
 	part.s.EN, part.s.ZH = sel, "目标不是赢，"
 	tt.Frame()
-	if !tt.HasText("目标不是赢，") || tt.HasText(sel) {
+	if !tt.HasText("目标不是赢，") || cardWordsText(tt) != sel {
 		t.Errorf("card once the Chinese starts: %q", tt.Texts())
 	}
 
@@ -166,7 +188,7 @@ func TestResultCardStreams(t *testing.T) {
 	part.s.Structure, part.s.Tense = "主系表", "一般现在时"
 	part.s.Analysis.Chunks = []Chunk{{Role: "主语", EN: "The goal", ZH: "目标"}}
 	tt.Frame()
-	for _, want := range []string{"语法结构", "主系表", "分析语法…"} {
+	for _, want := range []string{"语法结构", "主系表", "翻译中…"} {
 		if !tt.HasText(want) {
 			t.Errorf("card lacks %q while the grammar streams: %q", want, tt.Texts())
 		}
@@ -415,5 +437,135 @@ func TestResultCardSaysWhenMoreIsBelow(t *testing.T) {
 	tt.Frame()
 	if !tt.HasText("下面还有内容") {
 		t.Errorf("a long card does not say more is below: %q", tt.Texts())
+	}
+}
+
+// TestResultCardTreeOpensWhenSet checks the setting that opens the card's
+// tree: its top-level parts show their children from the start, while the
+// sentence streams as once it is done.
+func TestResultCardTreeOpensWhenSet(t *testing.T) {
+	a := textCardApp(t)
+	a.cfg.CardTreeExpanded = true
+	tt := ui.NewTester(a.resultCardView, cardTextW, cardMaxH)
+	if !tt.HasText("(不定式) not to win 不是赢 ") {
+		t.Errorf("the tree is folded with the setting on: %q", tt.Texts())
+	}
+
+	part := a.card.Item.cards[0]
+	part.done = false
+	a.card.Item.Status = "loading"
+	tt.Frame()
+	if !tt.HasText("(不定式) not to win 不是赢 ") {
+		t.Errorf("the tree is folded while it streams: %q", tt.Texts())
+	}
+}
+
+// TestResultCardListsEverySentenceFirst checks the card before the model has
+// written anything: every sentence of the selection shows, with which one is
+// being translated, rather than the selection's text greyed out until the
+// first Chinese replaces it.
+func TestResultCardListsEverySentenceFirst(t *testing.T) {
+	t.Setenv("TR_CONFIG_DIR", t.TempDir())
+	a := newTestApp()
+	sel := "Reading slowly helps. It takes time."
+	it := &item{ID: 9, Kind: kindTranslation, Text: sel, Source: "selection", Status: "loading", inCard: true}
+	a.card = &resultCard{Sel: barSelection{Text: sel}, Item: it}
+	tt := ui.NewTester(a.resultCardView, cardTextW, cardMaxH)
+	for _, want := range []string{"Reading", "helps.", "It", "time.", "翻译中 · 第 1/2 句"} {
+		if !tt.HasText(want) {
+			t.Errorf("card lacks %q before any answer: %q", want, tt.Texts())
+		}
+	}
+	if got := cardSourceSentences(sel); len(got) != 2 || got[0] != "Reading slowly helps." {
+		t.Errorf("sentences = %q", got)
+	}
+}
+
+// TestResultCardRefitsWithoutThePointer checks that the card takes its new
+// height as soon as its content changes, with nothing else happening: a
+// failed translation's message was cut off until the pointer moved over the
+// card, as the height it measured showed only in the frame after.
+func TestResultCardRefitsWithoutThePointer(t *testing.T) {
+	a := textCardApp(t)
+	tt := ui.NewTester(a.resultCardView, cardTextW, cardMaxH)
+	tt.Frame()
+	open := a.cardH
+
+	// Folding the grammar changes nothing but the content: no animation
+	// asks for frames that would hide a missing one.
+	a.cfg.CardGrammarHidden = true
+	tt.Frame()
+	if a.cardH >= open {
+		t.Fatalf("card height %d after folding, %d open", a.cardH, open)
+	}
+	if tt.FramePending() {
+		t.Error("the card keeps asking for frames once it fits")
+	}
+
+	it := a.card.Item
+	it.Status, it.Err = "error", connDroppedMsg
+	before := a.cardH
+	tt.Frame()
+	tt.Advance(time.Second)
+	if a.cardH <= before {
+		t.Errorf("card height %d after the error, %d before", a.cardH, before)
+	}
+	if !tt.HasText(connDroppedMsg) || tt.HasText("翻译失败："+connDroppedMsg) {
+		t.Errorf("the dropped connection's words: %q", tt.Texts())
+	}
+}
+
+// TestResultCardWordsLookUpAndPick checks the card's English: a click on a
+// word looks it up under the sentence, and a pick of several shows the bar
+// of what to do with it there, in the card and not in the main window.
+func TestResultCardWordsLookUpAndPick(t *testing.T) {
+	a := textCardApp(t)
+	tt := ui.NewTester(a.resultCardView, cardTextW, cardMaxH)
+	if err := tt.Click("goal"); err != nil {
+		t.Fatal(err)
+	}
+	a.mu.Lock()
+	pop := a.wordPop
+	a.mu.Unlock()
+	if pop == nil || !pop.Card || pop.Word != "goal" || pop.Sentence != 0 {
+		t.Fatalf("a click on a word looked up %+v", pop)
+	}
+	a.mu.Lock()
+	pop.Loading, pop.Result = false, &wordResult{Word: "goal", Meanings: []wordMeaning{{Pos: "n.", ZH: "目标；球门"}}}
+	a.mu.Unlock()
+	tt.Frame()
+	for _, want := range []string{"目标；球门", "n."} {
+		if !tt.HasText(want) {
+			t.Errorf("the lookup lacks %q: %q", want, tt.Texts())
+		}
+	}
+	// The main window lists the same sentence and leaves the card's word
+	// alone.
+	a.items[0].Source = "paste"
+	tm := ui.NewTester(a.view, 900, 700)
+	if tm.HasText("目标；球门") {
+		t.Errorf("the main window shows the card's lookup: %q", tm.Texts())
+	}
+
+	a.drawingCard = true
+	a.selectPhrase(a.card.Item, &a.card.Item.cards[0].s, 0, 1, 3, "goal is not")
+	a.drawingCard = false
+	tt.Frame()
+	for _, want := range []string{"「goal is not」", "解释", "复制", "朗读"} {
+		if !tt.HasText(want) {
+			t.Errorf("the pick's bar lacks %q: %q", want, tt.Texts())
+		}
+	}
+	if a.wordPop != nil {
+		t.Error("the lookup stayed open under a pick")
+	}
+	tm.Frame()
+	if tm.HasText("「goal is not」") {
+		t.Errorf("the main window shows the card's pick: %q", tm.Texts())
+	}
+
+	a.closeResultCard()
+	if a.currentSelection() != nil {
+		t.Error("the card's pick outlived the card")
 	}
 }

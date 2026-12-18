@@ -19,6 +19,8 @@ type phraseSelection struct {
 	// hangs from the card.
 	From, To int
 	Text     string
+	// Card is a pick made in the result card, which shows its bar.
+	Card bool
 }
 
 // covers reports whether the word at i of the sentence is part of the
@@ -41,7 +43,7 @@ func (a *app) selectPhrase(it *item, s *Sentence, index, from, to int, text stri
 		from, to = to, from
 	}
 	a.mu.Lock()
-	a.selection = &phraseSelection{Item: it, Sentence: s, Index: index, From: from, To: to, Text: text}
+	a.selection = &phraseSelection{Item: it, Sentence: s, Index: index, From: from, To: to, Text: text, Card: a.drawingCard}
 	a.wordPop = nil // one thing hangs from the sentence at a time
 	a.mu.Unlock()
 	a.refresh()
