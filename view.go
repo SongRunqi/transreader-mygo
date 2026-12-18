@@ -353,11 +353,15 @@ func (a *app) translationBlock(c *ui.Context, pal palette, it *item, index int) 
 					progress := ui.Row(c.Key(fmt.Sprintf("progress-%d", it.ID))).AlignItems(ui.Center).Gap(6).Shrink(0)
 					progress.Transition(ui.ElementTransition{
 						Duration: 300 * time.Millisecond,
-						Exit:     &ui.Motion{Opacity: 0},
+						// Only the fade: a row that animated its size laid
+						// its label out narrower while it grew to the new
+						// words, and 句 wrapped out of the header.
+						Colors: true,
+						Exit:   &ui.Motion{Opacity: 0},
 					})
 					progress.Children(func() {
 						spinnerRing(c, pal)
-						ui.Text(c, label).FontSize(11).TextColor(col)
+						ui.Text(c, label).FontSize(11).TextColor(col).Shrink(0)
 					})
 				}
 				if it.Kind == kindTranslation && it.Status == "done" && it.Text != "" {
@@ -413,18 +417,9 @@ func (a *app) blockProgress(pal palette, it *item) (label string, col ui.Color, 
 	if it.Kind != kindTranslation {
 		return "查询中…", col, true
 	}
-	total := len(cardSourceSentences(it.Text))
-	if n := len(it.cards); n > total {
-		total = n
-	}
-	done := 0
-	for _, part := range it.cards {
-		if part.done {
-			done++
-		}
-	}
+	done, total := cardRowCount(it.Text, it.cards)
 	if total > 1 {
-		label = fmt.Sprintf("翻译中 · 第 %d/%d 句", min(done+1, total), total)
+		label = fmt.Sprintf("翻译中 · 第 %d/%d 句", done, total)
 	}
 	return label, col, true
 }
