@@ -710,3 +710,24 @@ func TestCardRevealWaitIsForItsOwnCard(t *testing.T) {
 		t.Errorf("the first card's wait showed the second: %d frames left", a.cardReveal)
 	}
 }
+
+// TestResultCardPanelIsClear checks that the card's panel shows nothing
+// around the card: the root painted the theme's background there, a white
+// panel around the card on the screen.
+func TestResultCardPanelIsClear(t *testing.T) {
+	a := textCardApp(t)
+	tt := ui.NewTester(a.resultCardView, cardTextW+2*cardShadowPad, cardMaxH+2*cardShadowPad)
+	tt.Frame()
+	img := tt.Image()
+	b := img.Bounds()
+	for _, p := range [][2]int{{b.Min.X + 1, b.Min.Y + 1}, {b.Max.X - 2, b.Max.Y - 2}} {
+		if c := img.RGBAAt(p[0], p[1]); c.A != 0 {
+			t.Errorf("the panel paints %v at %v, outside the card", c, p)
+		}
+	}
+	// The card itself is painted.
+	mid := img.RGBAAt(b.Min.X+b.Dx()/2, b.Min.Y+cardShadowPad+20)
+	if mid.A == 0 {
+		t.Error("the card is not painted")
+	}
+}

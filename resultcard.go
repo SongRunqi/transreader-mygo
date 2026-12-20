@@ -433,7 +433,10 @@ func (a *app) resultCardView(c *ui.Context) {
 
 	// The panel is transparent, and as tall as the card can grow: the card
 	// is drawn in it, under the selection from the panel's top or over it
-	// from its bottom, so that it grows away from the selection.
+	// from its bottom, so that it grows away from the selection. The view's
+	// root paints the theme's background unless told not to, which showed
+	// as a white panel around the card: it paints nothing here.
+	c.Root().Background(ui.Transparent)
 	root := ui.Column(c).Fill().Padding(cardShadowPad)
 	if up {
 		root.Justify(ui.End)
