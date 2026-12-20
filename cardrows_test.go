@@ -81,7 +81,7 @@ func TestResultCardHasNoExtraSentenceAtTheEnd(t *testing.T) {
 		cards: []*cardPart{p0}}
 	a.items = []*item{it}
 	a.card = &resultCard{Sel: barSelection{Text: sel}, Item: it}
-	tt := ui.NewTester(a.resultCardView, cardTextW, cardMaxH)
+	tt := ui.NewTester(a.resultCardView, cardTextW+2*cardShadowPad, cardMaxH+2*cardShadowPad)
 	if !tt.HasText("翻译中 · 第 1/2 句") {
 		t.Errorf("status while the first sentence streams: %q", tt.Texts())
 	}
@@ -148,7 +148,7 @@ func TestCardProgressStaysOnOneLine(t *testing.T) {
 	it := &item{ID: 4, Kind: kindTranslation, Text: "Short", Source: "selection", Status: "loading", inCard: true}
 	a.items = []*item{it}
 	a.card = &resultCard{Sel: barSelection{Text: "Short"}, Item: it}
-	tt := ui.NewTester(a.resultCardView, cardTextW, cardMaxH)
+	tt := ui.NewTester(a.resultCardView, cardTextW+2*cardShadowPad, cardMaxH+2*cardShadowPad)
 	a.card.Sel.Text, it.Text = sel, sel
 	tt.Frame()
 	checkOneLine(t, tt, "翻译中 · 第 1/2 句")

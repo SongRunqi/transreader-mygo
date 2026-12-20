@@ -143,6 +143,18 @@ type app struct {
 	clipKeeper func() func()
 	// cardH is the card's height as its view last measured it, 0 before.
 	cardH int
+	// cardRoom is the most height the card can take on its side of the
+	// selection, which its panel is sized for; cardUp has the card over the
+	// selection, drawn at the bottom of its panel. cardRect is where the
+	// card shows on the screen, which takes the pointer; the rest of the
+	// panel lets it through. All set as the card is placed.
+	cardRoom int
+	cardUp   bool
+	cardRect mygo.Rectangle
+	// cardReveal counts the card's frames still to draw, unseen, before its
+	// panel shows: a panel shown again would show the last card's frame for
+	// a moment, and the new card only after it.
+	cardReveal int
 	// mainDrawnAt is when a translation streaming into the card last redrew
 	// the main window, in UnixNano (see refreshStreaming).
 	mainDrawnAt atomic.Int64
