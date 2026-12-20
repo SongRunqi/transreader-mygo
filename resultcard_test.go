@@ -648,3 +648,65 @@ func TestCardPanelKeepsItsSize(t *testing.T) {
 		}
 	}
 }
+
+// TestResultCardFitsLittleRoom checks a card with less room on its side of
+// the selection than it needs, as near the edge of the screen: its body
+// scrolls in what is left, and its buttons stay in the card, rather than
+// the card cutting them off with the end of the body.
+func TestResultCardFitsLittleRoom(t *testing.T) {
+	a := textCardApp(t)
+	s := cardTestSentence()
+	s.Tip = strings.Repeat("这是一条很长的讲解。", 80)
+	a.card.Item.cards[0].s = s
+	const room = 300
+	a.cardRoom = room
+	tt := ui.NewTester(a.resultCardView, cardTextW+2*cardShadowPad, cardMaxH+2*cardShadowPad)
+	for i := 0; i < 6; i++ {
+		tt.Frame()
+		tt.Advance(50 * time.Millisecond)
+	}
+	if a.cardH > room {
+		t.Errorf("the card measures %d with %d of room", a.cardH, room)
+	}
+	r, ok := tt.Find("在主窗口展开，可问 AI")
+	if !ok {
+		t.Fatalf("no button to open the main window: %q", tt.Texts())
+	}
+	if bottom := r.Y + r.H; bottom > cardShadowPad+room {
+		t.Errorf("the button ends at %v, past the card's %d", bottom, cardShadowPad+room)
+	}
+	if a.cardScroll.MaxY <= 1 {
+		t.Error("the body does not scroll in the room left")
+	}
+}
+
+// TestCardBodyLimit checks the height the card's body may take: all of
+// cardBodyMax with room, what is left beside the rest of the card with
+// less, and never less than cardBodyMin.
+func TestCardBodyLimit(t *testing.T) {
+	for _, tc := range []struct {
+		room, chrome int
+		want         float32
+	}{
+		{0, 0, cardBodyMax},
+		{cardMaxH, 120, cardBodyMax},
+		{300, 120, 178},
+		{150, 120, cardBodyMin},
+	} {
+		if got := cardBodyLimit(tc.room, tc.chrome); got != tc.want {
+			t.Errorf("cardBodyLimit(%d, %d) = %v, want %v", tc.room, tc.chrome, got, tc.want)
+		}
+	}
+}
+
+// TestCardRevealWaitIsForItsOwnCard checks that the wait to show a card
+// placed unseen does not show a card placed after it, before that card has
+// drawn.
+func TestCardRevealWaitIsForItsOwnCard(t *testing.T) {
+	a := newTestApp()
+	a.cardReveal, a.cardRevealGen = cardRevealFrames, 2
+	a.revealResultCardNow(nil, 1)
+	if a.cardReveal != cardRevealFrames {
+		t.Errorf("the first card's wait showed the second: %d frames left", a.cardReveal)
+	}
+}

@@ -274,25 +274,32 @@ func (a *app) placeResultCard() {
 			a.cardWin.Store(win)
 			changed = true
 		}
+		visible := win.IsVisible()
+		moved := win.Bounds() != b
+		if !visible || moved {
+			// Unseen until it drew this card (revealResultCard): shown
+			// again, the panel would show the frame it hid with, the last
+			// card's, before this one's; moved while it shows, as a card
+			// at the pointer replacing the one showing, it would show the
+			// last card's frame stretched to its new place.
+			win.SetOpacity(0)
+			a.mu.Lock()
+			a.cardReveal = cardRevealFrames
+			a.cardRevealGen++
+			gen := a.cardRevealGen
+			a.mu.Unlock()
+			time.AfterFunc(cardRevealWait, func() { a.revealResultCardNow(win, gen) })
+		}
 		// The panel moves and resizes only for a new card, which may go
 		// elsewhere and be wider or narrower: as the card grows, only the
 		// part of the panel that takes the pointer does.
-		if win.Bounds() != b {
+		if moved {
 			win.SetBounds(b)
 		}
-		visible := win.IsVisible()
 		if changed || !visible {
 			win.SetInputRegion(region)
 		}
 		if !visible {
-			// Unseen until it drew this card (revealResultCard): shown
-			// again, the panel would show the frame it hid with, the last
-			// card's, before this one's.
-			win.SetOpacity(0)
-			a.mu.Lock()
-			a.cardReveal = cardRevealFrames
-			a.mu.Unlock()
-			time.AfterFunc(cardRevealWait, func() { a.revealResultCardNow(win) })
 			// Inactive, as the bar is: the app the text is in keeps the
 			// keyboard and its selection.
 			win.ShowInactive()
@@ -329,11 +336,14 @@ func (a *app) revealResultCard(c *ui.Context) {
 	}
 }
 
-// revealResultCardNow shows the card's panel if it is still unseen.
-func (a *app) revealResultCardNow(win *mygo.Window) {
+// revealResultCardNow shows the card's panel if it is still unseen since
+// the placing gen: a later card placed since waits for its own frames.
+func (a *app) revealResultCardNow(win *mygo.Window, gen int) {
 	a.mu.Lock()
-	pending := a.cardReveal > 0
-	a.cardReveal = 0
+	pending := a.cardReveal > 0 && a.cardRevealGen == gen
+	if pending {
+		a.cardReveal = 0
+	}
 	a.mu.Unlock()
 	if pending && !win.IsDestroyed() {
 		win.SetOpacity(1)
@@ -413,6 +423,7 @@ func (a *app) resultCardView(c *ui.Context) {
 	}
 	room, up := a.cardRoom, a.cardUp
 	a.mu.Unlock()
+	a.cardFrameRoom, a.cardBodyH = room, 0
 
 	// The tree's pieces explain themselves on a double click in the main
 	// window; here they would explain whatever the main window drew last.
@@ -459,6 +470,9 @@ func (a *app) resultCardContent(c *ui.Context, pal palette, card *resultCard, co
 	// in, the translation ended or failed, a section folded — it asks for
 	// that frame at once rather than waiting for the pointer to move.
 	last := inner.Bounds().H
+	if last > 0 && a.cardBodyH > 0 {
+		a.cardChrome = int(math.Ceil(float64(last - a.cardBodyH)))
+	}
 	if last > 0 {
 		a.fitResultCard(int(math.Ceil(float64(last))))
 		a.revealResultCard(c)
@@ -1085,10 +1099,12 @@ func (a *app) copyCardTranslation(c *ui.Context, card *resultCard) {
 // fading once the end shows: the card takes the height of what it shows,
 // and a line that came and went grew and shrank the card as it scrolled.
 func (a *app) cardBody(c *ui.Context, pal palette, top float32, children func()) {
-	ui.Scroll(c).ScrollbarInsets(6, 2, 6, 0).MaxHeight(cardBodyMax).Margin(top, 0, 0, 0).
-		TrackScroll(&a.cardScroll).Children(func() {
+	body := ui.Scroll(c).ScrollbarInsets(6, 2, 6, 0).MaxHeight(cardBodyLimit(a.cardFrameRoom, a.cardChrome)).
+		Margin(top, 0, 0, 0).TrackScroll(&a.cardScroll)
+	body.Children(func() {
 		ui.Column(c).Padding(0, scrollbarWidth, 0, 0).Children(children)
 	})
+	a.cardBodyH = body.Bounds().H
 	if a.cardScroll.MaxY <= 1 {
 		return
 	}
@@ -1111,6 +1127,24 @@ func (a *app) cardBody(c *ui.Context, pal palette, top float32, children func())
 	if more.Clicked() {
 		a.cardScroll.ScrollTo(a.cardScroll.X, a.cardScroll.Y+cardBodyMax*0.8, ui.Smooth)
 	}
+}
+
+// cardBodyMin is the least height the card's body scrolls in, however
+// little room the card has.
+const cardBodyMin = 60
+
+// cardBodyLimit is the most height the card's body takes: cardBodyMax, or
+// less when the card has less room on its side of the selection than its
+// body and the rest of it, chrome, need, as near the edge of the screen. The
+// body then scrolls within what is left, rather than the card cutting off
+// its buttons and the end of the body. room and chrome are 0 until known.
+func cardBodyLimit(room, chrome int) float32 {
+	limit := float32(cardBodyMax)
+	if room > 0 && chrome > 0 {
+		// The card's border takes a point above and below.
+		limit = min(limit, max(float32(room-chrome-2), cardBodyMin))
+	}
+	return limit
 }
 
 // cardTags is the structure and tense of a sentence, set close to the

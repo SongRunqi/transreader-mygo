@@ -155,6 +155,15 @@ type app struct {
 	// panel shows: a panel shown again would show the last card's frame for
 	// a moment, and the new card only after it.
 	cardReveal int
+	// cardRevealGen counts the times the card's panel was placed unseen, so
+	// that the wait for one shows no later one early.
+	cardRevealGen int
+	// cardFrameRoom is cardRoom as the card's frame draws it; cardBodyH the
+	// height its body took in the last frame, and cardChrome the rest of the
+	// card's height, which cardBodyLimit leaves room for. Main thread only.
+	cardFrameRoom int
+	cardBodyH     float32
+	cardChrome    int
 	// mainDrawnAt is when a translation streaming into the card last redrew
 	// the main window, in UnixNano (see refreshStreaming).
 	mainDrawnAt atomic.Int64
