@@ -57,6 +57,7 @@ func runGUI() {
 	if sys, err := desktop.NewSystem(); err == nil {
 		a.desktop = sys
 		a.monitor = newMonitor(a, sys)
+		a.clipKeeper = keepSystemClipboard
 	} else {
 		log.Printf("%s不可用：%v", nativeName, err)
 	}
@@ -123,6 +124,11 @@ func runGUI() {
 		a.startHTTPServer()
 		mygo.App.OnOpenURL(a.handleExternalURL)
 		registerShortcuts(a)
+		// The pointer watch looks after the bar and the card whether or not
+		// monitoring is on: a capture or PopClip opens the card too.
+		if a.monitor != nil {
+			a.monitor.watch()
+		}
 		a.applyMonitorState()
 		// Ask for the accessibility permission when the monitor needs it: a
 		// selection that silently does nothing is worse than a prompt.
@@ -145,6 +151,9 @@ func runGUI() {
 func registerShortcuts(a *app) []string {
 	var failed []string
 	bind := func(action string, fn func()) {
+		if strings.TrimSpace(a.cfg.shortcut(action)) == "" {
+			return // the reader has not given it one
+		}
 		acc, ok := accelerator(a.cfg.shortcut(action))
 		if !ok {
 			log.Printf("快捷键 %q 无法识别，跳过 %s", a.cfg.shortcut(action), action)
@@ -160,7 +169,7 @@ func registerShortcuts(a *app) []string {
 	bind("enhance_translate", a.writingAssist)
 	bind("paste_translate", a.translateClipboard)
 	bind("toggle_window", a.toggleWindow)
-	bind("toggle_pin", func() { a.setPinned(!a.pinned) })
+	bind("toggle_pin", a.togglePin)
 	bind("toggle_monitor", a.toggleMonitor)
 	return failed
 }

@@ -34,41 +34,6 @@ func (a *app) view(c *ui.Context) {
 	// The install confirmation is an overlay, so it shows from any tab, and
 	// from the menu's entry too.
 	a.installDialog(c)
-	a.longTextDialog(c)
-}
-
-// longTextDialog draws the confirmation for a selection over the threshold.
-// It replaces the native, blocking dialog: a newer selection takes the prompt
-// over and the flow moves on, rather than waiting behind a modal.
-func (a *app) longTextDialog(c *ui.Context) {
-	a.mu.Lock()
-	p := a.longText
-	a.mu.Unlock()
-	if p == nil {
-		return
-	}
-
-	open := true
-	choice := ui.AlertDialog(c, &open, "文本较长",
-		"选中文本共 "+itoa(len(p.text))+" 字符，超过阈值 "+itoa(a.cfg.LongTextThreshold)+"，是否翻译？",
-		"取消", "翻译")
-	if choice == -1 {
-		return // still open
-	}
-
-	// The frame that answers it clears the prompt it drew, unless a newer
-	// selection has replaced it meanwhile.
-	a.mu.Lock()
-	if a.longText == p {
-		a.longText = nil
-	}
-	a.mu.Unlock()
-
-	if choice == 1 {
-		it := a.enqueue(p.text, "selection")
-		a.noteSource(it, p.sourceApp, p.sourceURL)
-		a.watchForCopy(it, p.text)
-	}
 }
 
 // header draws the title bar zone: the traffic lights sit in it, and the

@@ -110,10 +110,6 @@ type app struct {
 	recordMods   ui.Modifiers
 	settingsTest connTest
 
-	// longText is the confirmation a selection over the threshold is waiting
-	// on. A newer selection replaces it, so the prompt never blocks the monitor.
-	longText *longTextPrompt
-
 	// root is the window's whole view, whose committed box tells how much room
 	// there is for a panel that must fit in it.
 	root ui.Handle
@@ -141,6 +137,10 @@ type app struct {
 	// beside the selection instead of in the main window (see resultcard.go).
 	card    *resultCard
 	cardWin atomic.Pointer[mygo.Window]
+
+	// clipKeeper saves the clipboard and returns what puts it back; nil, as
+	// in tests, leaves the clipboard alone.
+	clipKeeper func() func()
 	// cardH is the card's height as its view last measured it, 0 before.
 	cardH int
 	// mainDrawnAt is when a translation streaming into the card last redrew
@@ -151,14 +151,6 @@ type app struct {
 	// treeFoldTop starts the tree's top-level parts folded, as the card
 	// draws it: the sentence above it already shows every word.
 	treeFoldTop bool
-}
-
-// longTextPrompt is one selection waiting for a yes on the long-text
-// confirmation, with where it came from for its history row.
-type longTextPrompt struct {
-	text      string
-	sourceApp string
-	sourceURL string
 }
 
 func newApp(cfg *Config) *app {
@@ -213,8 +205,8 @@ func (a *app) enqueue(text, source string) *item {
 
 // enqueueInCard translates a selection for the result card: the item joins
 // the results as any translation does, but the window does not come up for it.
-func (a *app) enqueueInCard(text string) *item {
-	return a.startTranslation(text, "selection", true)
+func (a *app) enqueueInCard(text, source string) *item {
+	return a.startTranslation(text, source, true)
 }
 
 func (a *app) startTranslation(text, source string, inCard bool) *item {
@@ -228,7 +220,7 @@ func (a *app) startTranslation(text, source string, inCard bool) *item {
 		inCard:  inCard,
 	}
 	a.prepend(it)
-	if source != "selection" {
+	if !inCard {
 		a.showWindow()
 	}
 	a.refresh()
@@ -239,9 +231,6 @@ func (a *app) startTranslation(text, source string, inCard bool) *item {
 // prepend puts an item at the top of the results.
 func (a *app) prepend(it *item) {
 	a.mu.Lock()
-	// A new result is the next translation: whatever selection was still
-	// asking whether to translate is dropped.
-	a.longText = nil
 	a.items = append([]*item{it}, a.items...)
 	a.status = ""
 	a.scrollTop = true
@@ -415,7 +404,8 @@ func (a *app) noteSource(it *item, appName, url string) {
 }
 
 // watchForCopy cancels a selection translation when the user presses Cmd+C
-// right after selecting, which means they meant to copy the text.
+// right after selecting, which means they meant to copy the text: the card
+// that answered it goes too.
 func (a *app) watchForCopy(it *item, text string) {
 	go func() {
 		before := mygo.Clipboard.ReadText()
@@ -436,22 +426,14 @@ func (a *app) watchForCopy(it *item, text string) {
 		if cancel != nil && loading {
 			cancel()
 		}
+		if card := a.currentCard(); loading && card != nil && card.Item == it {
+			a.closeResultCard()
+		}
 		a.refresh()
 	}()
 }
 
 func normalizeSpace(s string) string { return strings.Join(strings.Fields(s), " ") }
-
-// askLongText asks whether to translate a selection over the threshold. It
-// returns at once so the monitor keeps watching: a newer selection replaces
-// this prompt instead of waiting behind it.
-func (a *app) askLongText(text, appName, url string) {
-	a.mu.Lock()
-	a.longText = &longTextPrompt{text: text, sourceApp: appName, sourceURL: url}
-	a.mu.Unlock()
-	a.focusWindow()
-	a.refresh()
-}
 
 // refresh redraws the window.
 func (a *app) refresh() {
@@ -532,6 +514,16 @@ func (a *app) setPinned(v bool) {
 		a.win.SetAlwaysOnTop(v)
 	}
 	a.refresh()
+}
+
+// togglePin pins or unpins the main window, as its shortcut does.
+func (a *app) togglePin() {
+	a.setPinned(!a.pinned)
+	if a.pinned {
+		a.announce("主窗口已置顶")
+	} else {
+		a.announce("主窗口已取消置顶")
+	}
 }
 
 // setStatus shows a short message under the results.

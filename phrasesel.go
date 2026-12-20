@@ -113,11 +113,6 @@ func (a *app) speakSelection(p *phraseSelection) {
 }
 
 func (a *app) copySelection(c *ui.Context, p *phraseSelection) {
-	// Clipboard mode would translate the copy as if the reader had made it in
-	// another app; the monitor is told it is ours.
-	if a.monitor != nil {
-		a.monitor.noteOwnCopy(p.Text)
-	}
 	c.Services().WriteClipboard(p.Text)
 	a.clearSelection()
 	a.setStatus("已复制：" + truncate(p.Text, 40))

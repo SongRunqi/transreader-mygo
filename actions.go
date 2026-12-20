@@ -43,7 +43,16 @@ func (a *app) installPopClip() {
 		a.setStatus("安装失败：" + err.Error())
 		return
 	}
-	a.setStatus("PopClip 扩展已安装，重启 PopClip 后生效")
+	// PopClip shows its own bar over a selection: with the monitor on as
+	// well, two bars would come up for one selection.
+	if a.cfg.MonitorEnabled {
+		a.cfg.MonitorEnabled = false
+		_ = a.cfg.save()
+		a.applyMonitorState()
+		a.announce("PopClip 扩展已安装，重启 PopClip 后生效。划词监控已关闭，免得和 PopClip 同时出现；需要时可在设置里打开")
+		return
+	}
+	a.announce("PopClip 扩展已安装，重启 PopClip 后生效")
 }
 
 // extensionPath finds a resource beside the app's executable.

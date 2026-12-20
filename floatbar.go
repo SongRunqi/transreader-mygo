@@ -28,6 +28,17 @@ type barSelection struct {
 	HasPoint bool
 	From     mygo.Point
 	HasFrom  bool
+	// Source is where the text came from, as the history records it:
+	// "ocr", "paste", "popclip", or "" for a selection.
+	Source string
+}
+
+// source is the history's name for where the selection came from.
+func (s barSelection) source() string {
+	if s.Source == "" {
+		return "selection"
+	}
+	return s.Source
 }
 
 const (
@@ -62,7 +73,7 @@ const (
 )
 
 // selectionBarEnabled reports whether a selection in another app shows the
-// bar, rather than translating at once.
+// bar, rather than opening the result card at once.
 func (c *Config) selectionBarEnabled() bool { return c.SelectionAction != "auto" }
 
 // offerSelection shows the bar for a selection made in another app.
@@ -139,7 +150,8 @@ func (a *app) barPressed() bool {
 	return false
 }
 
-// tickFloatBar runs with each poll of the monitor: the bar goes when the app
+// tickFloatBar runs with the pointer watch while the bar or the card shows,
+// whether or not monitoring is on: the bar goes when the app
 // the text was selected in is no longer in front, or when it has waited a
 // while without the pointer coming to it.
 func (a *app) tickFloatBar(front int) {
@@ -197,7 +209,7 @@ func barSlotAt(sel barSelection, x, y int) int {
 	return -1
 }
 
-// trackBarPointer runs with the monitor's mouse watch while the bar shows.
+// trackBarPointer runs with the pointer watch while the bar shows.
 // The bar is a panel of an app that stays in the background, and the system
 // tells such a panel nothing of the pointer moving over it: the bar keeps
 // its hover and press looks from where the pointer is instead.
@@ -274,9 +286,6 @@ func barActionsFor(sel barSelection) []barAction {
 		barAction{
 			label: "复制", tip: "复制选中的文字", icon: lineIconCopy,
 			run: func(a *app, c *ui.Context, sel barSelection) bool {
-				if a.monitor != nil {
-					a.monitor.noteOwnCopy(sel.Text)
-				}
 				c.Services().WriteClipboard(sel.Text)
 				a.showCopied(sel)
 				return true

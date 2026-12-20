@@ -11,7 +11,7 @@ import (
 )
 
 // handleExternalURL translates the text of a transreader:// URL, which is how
-// PopClip and other apps hand text over:
+// PopClip and other apps hand text over, in the card at the pointer:
 //
 //	transreader://translate?text=...
 func (a *app) handleExternalURL(raw string) {
@@ -24,11 +24,7 @@ func (a *app) handleExternalURL(raw string) {
 		return
 	}
 	log.Printf("external translate via URL (%d chars)", len(text))
-	if wordRe.MatchString(text) {
-		a.lookUpWord(text, "PopClip", "")
-		return
-	}
-	a.enqueue(text, "popclip")
+	a.answerAtPointer(text, "PopClip", "popclip")
 }
 
 // startHTTPServer serves the endpoint the PopClip extension posts to, on the
@@ -57,11 +53,7 @@ func (a *app) startHTTPServer() {
 			http.Error(w, "empty text", http.StatusBadRequest)
 			return
 		}
-		if wordRe.MatchString(text) {
-			a.lookUpWord(text, "PopClip", "")
-		} else {
-			a.enqueue(text, "popclip")
-		}
+		a.answerAtPointer(text, "PopClip", "popclip")
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"ok":true}`))
 	})

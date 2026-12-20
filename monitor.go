@@ -2,6 +2,7 @@ package main
 
 import (
 	"log"
+	"os"
 	"regexp"
 	"strings"
 	"sync"
@@ -13,47 +14,70 @@ import (
 )
 
 // monitor watches the text a user selects in other apps, and hands it to the
-// app: the selection bar shows beside it, or — when the settings say to
-// translate at once — a single word is looked up, a sentence translated.
+// app: the selection bar shows beside it, or — when the settings say so — the
+// result card answers it at once.
 //
-// It polls rather than listening for events, as the Python version did: the
+// It reads the selection once, when the mouse lets go of a selection gesture
+// (a drag, a held press, a double click), rather than polling: the
 // accessibility API has no notification for "the selection changed" that is
-// both immediate and reliable across apps.
+// both immediate and reliable across apps, and a gesture is what tells a
+// selection the reader just made from one that was there all along.
+//
+// The same pointer watch also looks after the bar and the result card while
+// either shows, whether or not monitoring is on: a press away from them, or
+// another app coming to the front, takes them away.
 type monitor struct {
-	app           *app
-	desktop       desktop.System
-	running       bool
-	stop          chan struct{}
-	mu            sync.Mutex
-	lastApp       string
-	lastURL       string
-	fired         string // the text handed over last; an unchanged selection stays put
-	firedAt       time.Time
-	wasDown       bool
-	downAt        time.Time
-	lastUp        time.Time
-	gestureAt     time.Time
-	lastClipboard string
-	lastSeenApp   string
-	lastSeenText  string
-	lastSeenAt    string
-	lastDecision  string
-	lastLogged    string
-	// upAt is where the pointer let the last selection gesture go, which is
-	// where the selection bar shows.
-	upAt      mygo.Point
-	upKnown   bool
-	downOnBar bool // the button went down over the selection bar
+	app      *app
+	desktop  desktop.System
+	running  bool
+	watching bool // the pointer watch has started; it runs for the app's life
+	mu       sync.Mutex
+	wasDown  bool
+	downAt   time.Time
+	lastUp   time.Time
+	// seq counts selection gestures: a read waits a moment for the
+	// selection to settle, and only the newest gesture's read goes on.
+	seq          uint64
+	lastFront    time.Time
+	lastSeenApp  string
+	lastSeenText string
+	lastSeenAt   string
+	lastDecision string
+	lastLogged   string
+	downOnBar    bool // the button went down over the selection bar or the card
 	// downPt is where the pointer pressed, to tell a drag from a click.
 	downPt    mygo.Point
 	downKnown bool
 	// pointer reads where the pointer is; nil reads the screen.
 	pointer func() (mygo.Point, bool)
+	// selfPID is this app's process, whose own windows are never read;
+	// zero means os.Getpid().
+	selfPID int
 }
 
-// dragSlop is how far, in points, the pointer has to move between press and
-// release for the press to count as a drag that selects text.
-const dragSlop = 4
+// selectionGesture is a mouse release that may have made a selection: where
+// the pointer let go and where it pressed, which is where the bar shows.
+type selectionGesture struct {
+	seq       uint64
+	at        mygo.Point
+	known     bool
+	from      mygo.Point
+	fromKnown bool
+}
+
+const (
+	// dragSlop is how far, in points, the pointer has to move between press
+	// and release for the press to count as a drag that selects text.
+	dragSlop = 4
+	// pointerEvery is how often the pointer watch looks at the mouse.
+	pointerEvery = 20 * time.Millisecond
+	// frontEvery is how often, while the bar or the card shows, the watch
+	// asks which app is in front.
+	frontEvery = 400 * time.Millisecond
+	// selectionSettle is how long after the release the selection is read:
+	// some apps update it a moment after the mouse goes up.
+	selectionSettle = 80 * time.Millisecond
+)
 
 // pointerAt reads where the pointer is, when that can be known.
 func (m *monitor) pointerAt() (mygo.Point, bool) {
@@ -66,18 +90,18 @@ func (m *monitor) pointerAt() (mygo.Point, bool) {
 	return mygo.Point{}, false
 }
 
+// self is this app's process id.
+func (m *monitor) self() int {
+	if m.selfPID != 0 {
+		return m.selfPID
+	}
+	return os.Getpid()
+}
+
 var wordRe = regexp.MustCompile(`^[a-zA-Z][a-zA-Z'-]{0,38}$`)
 
 func newMonitor(a *app, sys desktop.System) *monitor {
 	return &monitor{app: a, desktop: sys}
-}
-
-// noteOwnCopy tells the monitor that the app itself put text on the
-// clipboard, so clipboard mode does not translate it as the reader's copy.
-func (m *monitor) noteOwnCopy(text string) {
-	m.mu.Lock()
-	m.lastClipboard = text
-	m.mu.Unlock()
 }
 
 func (m *monitor) isRunning() bool {
@@ -86,70 +110,88 @@ func (m *monitor) isRunning() bool {
 	return m.running
 }
 
+// start turns monitoring on.
 func (m *monitor) start() {
 	m.mu.Lock()
-	if m.running {
-		m.mu.Unlock()
-		return
-	}
 	m.running = true
-	m.stop = make(chan struct{})
-	stop := m.stop
 	m.mu.Unlock()
-	go m.loop(stop)
+	m.watch()
 }
 
+// halt turns monitoring off. The pointer watch goes on, for the bar and the
+// card.
 func (m *monitor) halt() {
 	m.mu.Lock()
-	if !m.running {
-		m.mu.Unlock()
-		return
-	}
 	m.running = false
-	close(m.stop)
 	m.mu.Unlock()
 }
 
-// loop polls the selection and the mouse at the configured interval.
-func (m *monitor) loop(stop chan struct{}) {
-	interval := time.Duration(m.app.cfg.MonitorInterval) * time.Millisecond
-	if interval <= 0 {
-		interval = 500 * time.Millisecond
+// watch starts the pointer watch, once.
+func (m *monitor) watch() {
+	m.mu.Lock()
+	if m.watching {
+		m.mu.Unlock()
+		return
 	}
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
-	gestureTicker := time.NewTicker(20 * time.Millisecond)
-	defer gestureTicker.Stop()
-
+	m.watching = true
+	m.mu.Unlock()
 	go func() {
-		for {
-			select {
-			case <-stop:
-				return
-			case <-gestureTicker.C:
-				m.watchMouse()
-			}
+		ticker := time.NewTicker(pointerEvery)
+		defer ticker.Stop()
+		for now := range ticker.C {
+			m.tick(now)
 		}
 	}()
+}
 
-	for {
-		select {
-		case <-stop:
-			return
-		case <-ticker.C:
-			m.poll()
+// tick is one look at the mouse. With monitoring off and nothing showing,
+// it does not even read the button.
+func (m *monitor) tick(now time.Time) {
+	running := m.isRunning()
+	overlay := m.app != nil && m.app.overlayShown()
+	if !running && !overlay {
+		m.mu.Lock()
+		m.wasDown = false
+		m.mu.Unlock()
+		return
+	}
+	down := m.desktop.MouseDown()
+	if overlay {
+		m.app.trackBarPointer(down)
+		m.mu.Lock()
+		due := now.Sub(m.lastFront) >= frontEvery
+		if due {
+			m.lastFront = now
 		}
+		m.mu.Unlock()
+		if due {
+			if front, err := m.desktop.FocusedApp(); err == nil {
+				m.app.tickFloatBar(front.PID)
+			}
+		}
+	}
+	if g, ok := m.watchMouse(down, now, running); ok {
+		go func() {
+			time.Sleep(selectionSettle)
+			if m.latest(g.seq) {
+				m.handle(g)
+			}
+		}()
 	}
 }
 
-// watchMouse records a selection gesture: a drag held long enough, or a
-// second click quickly after the first, which selects a word or a paragraph.
-func (m *monitor) watchMouse() {
-	down := m.desktop.MouseDown()
-	now := time.Now()
-	if m.app != nil {
-		m.app.trackBarPointer(down)
-	}
+// latest reports whether a gesture is still the newest one.
+func (m *monitor) latest(seq uint64) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.seq == seq
+}
+
+// watchMouse follows the button. A press away from the bar or the card takes
+// them away; a release that ends a selection gesture — a drag, a press held
+// long enough, or a second click quickly after the first, which selects a
+// word or a paragraph — is returned for reading when monitoring is on.
+func (m *monitor) watchMouse(down bool, now time.Time, running bool) (selectionGesture, bool) {
 	m.mu.Lock()
 	wasDown := m.wasDown
 	m.wasDown = down
@@ -175,20 +217,29 @@ func (m *monitor) watchMouse() {
 		onBar := m.downOnBar
 		downPt, downKnown := m.downPt, m.downKnown
 		m.mu.Unlock()
+		if !running {
+			return selectionGesture{}, false
+		}
 		at, known := m.pointerAt()
 		// A quick flick across a few words selects them as well as a slow
 		// drag does: what tells it from a plain click is that it moved.
 		moved := downKnown && known &&
 			(absInt(at.X-downPt.X) > dragSlop || absInt(at.Y-downPt.Y) > dragSlop)
-		// A click on the bar is the reader answering it, not a new
-		// selection, however soon it follows the one that brought it up.
-		if !onBar && (held >= 300*time.Millisecond || rapid || moved) {
-			m.mu.Lock()
-			m.gestureAt = now
-			m.upAt, m.upKnown = at, known
-			m.mu.Unlock()
+		// A click on the bar or the card is the reader answering it, not a
+		// new selection, however soon it follows the one that brought it up.
+		if onBar || !(held >= 300*time.Millisecond || rapid || moved) {
+			return selectionGesture{}, false
 		}
+		m.mu.Lock()
+		m.seq++
+		g := selectionGesture{
+			seq: m.seq, at: at, known: known,
+			from: downPt, fromKnown: downKnown && known,
+		}
+		m.mu.Unlock()
+		return g, true
 	}
+	return selectionGesture{}, false
 }
 
 // lastSeen reports what the monitor looked at last, for /api/status.
@@ -203,96 +254,46 @@ func (m *monitor) note(app, text, decision string) {
 	m.mu.Lock()
 	m.lastSeenApp, m.lastSeenText, m.lastDecision = app, text, decision
 	m.lastSeenAt = time.Now().Format("15:04:05.000")
+	logIt := decision != m.lastLogged
+	m.lastLogged = decision
 	m.mu.Unlock()
-	if decision != "已触发" && decision != m.lastLogged {
+	if logIt {
 		log.Printf("monitor: %s %q -> %s", app, truncate(text, 40), decision)
-		m.lastLogged = decision
 	}
 }
 
-// poll reads the selection once, and hands it over when it is new and worth
-// translating.
-func (m *monitor) poll() {
+// handle reads the selection a gesture made, and hands it over when it is
+// worth translating. Every gesture is a new ask, the same text selected
+// again included.
+func (m *monitor) handle(g selectionGesture) {
+	if !m.isRunning() {
+		return
+	}
 	cfg := m.app.cfg
-
 	app, err := m.desktop.FocusedApp()
 	if err != nil {
 		return
 	}
-	if m.app != nil {
-		m.app.tickFloatBar(app.PID)
+	// The app's own windows have their own selection: the main window and
+	// the card pick words in place.
+	if app.PID == m.self() {
+		m.note(app.Name, "", "是本应用的窗口")
+		return
 	}
-	barMode := cfg.selectionBarEnabled()
 	if !m.monitored(app) {
 		reason := "前台应用不在监控列表"
 		if cfg.appsExcluded() {
 			reason = "前台应用在排除列表"
 		}
 		m.note(app.Name, "", reason)
-		m.mu.Lock()
-		if app.Name != m.lastApp {
-			m.lastApp = app.Name
-		}
-		m.mu.Unlock()
-		return
-	}
-	if m.desktop.MouseDown() {
-		m.note(app.Name, "", "正在拖动选择")
-		return // still selecting
-	}
-
-	m.mu.Lock()
-	switched := app.Name != m.lastApp
-	m.lastApp = app.Name
-	if switched {
-		m.fired = ""
-	}
-	fired := m.fired
-	m.mu.Unlock()
-	if switched {
-		return // never fire on text that was selected before the switch
-	}
-
-	// Copying is only safe just after the user selected something: a Cmd+C
-	// sent at any other time would replace what they have on the clipboard.
-	m.mu.Lock()
-	fresh := time.Since(m.gestureAt) < 800*time.Millisecond
-	gestureAt, firedAt := m.gestureAt, m.firedAt
-	upAt, upKnown := m.upAt, m.upKnown
-	downPt, downKnown := m.downPt, m.downKnown
-	m.mu.Unlock()
-
-	// Clipboard mode: translate what the user copies, in any app.
-	if m.app.cfg.ClipboardTranslateEnabled {
-		clip := mygo.Clipboard.ReadText()
-		m.mu.Lock()
-		copied := strings.TrimSpace(clip) != "" && clip != m.lastClipboard
-		if copied {
-			m.lastClipboard = clip
-		}
-		m.mu.Unlock()
-		if copied {
-			m.app.enqueue(strings.TrimSpace(clip), "paste")
-			return
-		}
-	}
-
-	// The bar answers a selection the reader just made with the pointer. Text
-	// that was selected all along — seen again after switching back to the
-	// app, say — brings nothing up.
-	if barMode && time.Since(gestureAt) > barGestureWindow {
-		m.note(app.Name, "", "等待新的选中手势")
 		return
 	}
 
-	target, err := m.desktop.FocusedTarget(app.PID)
 	var text string
-	if err == nil {
-		text = m.readSelection(app, target, fresh)
-	} else if fresh {
-		if copied, copyErr := m.desktop.CopySelection(app.PID); copyErr == nil {
-			text = copied
-		}
+	if target, err := m.desktop.FocusedTarget(app.PID); err == nil {
+		text = m.readSelection(app, target)
+	} else {
+		text = m.copySelection(app.PID)
 	}
 	text = strings.TrimSpace(text)
 	if text == "" {
@@ -301,16 +302,6 @@ func (m *monitor) poll() {
 	}
 	if len(text) < 2 {
 		m.note(app.Name, text, "太短")
-		return
-	}
-	if barMode {
-		// The same text selected again by a new gesture is a new ask.
-		if text == fired && !gestureAt.After(firedAt) {
-			m.note(app.Name, text, "同一段文字，已处理过")
-			return
-		}
-	} else if text == fired || m.latestIs(text) {
-		m.note(app.Name, text, "同一段文字，已处理过")
 		return
 	}
 
@@ -334,69 +325,28 @@ func (m *monitor) poll() {
 		return
 	}
 	url := m.currentURL(app)
-	if url != "" {
-		for _, pattern := range cfg.ExcludedURLs {
-			if pattern != "" && strings.Contains(url, pattern) {
-				m.note(app.Name, text, "网址在排除列表")
-				return
-			}
+	for _, pattern := range cfg.ExcludedURLs {
+		if url != "" && pattern != "" && strings.Contains(url, pattern) {
+			m.note(app.Name, text, "网址在排除列表")
+			return
 		}
-		m.mu.Lock()
-		m.lastURL = url
-		m.mu.Unlock()
 	}
 
-	m.mu.Lock()
-	m.fired = text
-	m.firedAt = time.Now()
-	m.mu.Unlock()
-
-	if barMode {
+	sel := barSelection{
+		Text: text, App: app.Name, PID: app.PID, URL: url,
+		At: g.at, HasPoint: g.known,
+		From: g.from, HasFrom: g.fromKnown,
+	}
+	if m.app.selectionMade(sel) {
+		m.note(app.Name, text, "已出结果卡")
+	} else {
 		m.note(app.Name, text, "已显示操作条")
-		m.app.offerSelection(barSelection{
-			Text: text, App: app.Name, PID: app.PID, URL: url,
-			At: upAt, HasPoint: upKnown,
-			From: downPt, HasFrom: downKnown && upKnown,
-		})
-		return
 	}
-
-	m.note(app.Name, text, "已触发")
-	if wordRe.MatchString(text) {
-		log.Printf("monitor: word %q from %s", text, app.Name)
-		m.app.lookUpWord(text, app.Name, m.lastURL)
-		return
-	}
-	if cfg.LongTextThreshold > 0 && len(text) > cfg.LongTextThreshold {
-		log.Printf("monitor: %d chars from %s, asking", len(text), app.Name)
-		m.app.askLongText(text, app.Name, url)
-		return
-	}
-	log.Printf("monitor: %d chars from %s", len(text), app.Name)
-	it := m.app.enqueue(text, "selection")
-	m.app.noteSource(it, app.Name, url)
-	m.app.watchForCopy(it, text)
 }
 
-// latestIs reports whether the newest result in the window is this same text.
-// A poll can see an unchanged selection after an app switch reset what the
-// monitor fired, or after the translation came from somewhere else; either way
-// there is nothing new to translate.
-func (m *monitor) latestIs(text string) bool {
-	if m.app == nil {
-		return false
-	}
-	m.app.mu.Lock()
-	defer m.app.mu.Unlock()
-	if len(m.app.items) == 0 {
-		return false
-	}
-	return normalizeSpace(m.app.items[0].Text) == normalizeSpace(text)
-}
-
-// readSelection reads the focused element's selection, falling back to the
-// app's own and then to a copy, as the Python version did.
-func (m *monitor) readSelection(app desktop.App, target desktop.Target, allowCopy bool) string {
+// readSelection reads the focused element's selection, falling back to a
+// copy, as the Python version did.
+func (m *monitor) readSelection(app desktop.App, target desktop.Target) string {
 	text, err := target.Text()
 	// A toolbar holds the app's own chrome, as a browser's address bar does:
 	// never translate its text, and never copy it either.
@@ -409,14 +359,22 @@ func (m *monitor) readSelection(app desktop.App, target desktop.Target, allowCop
 	if err == nil && !text.WholeValue && strings.TrimSpace(text.Value) != "" {
 		return text.Value
 	}
-	if !allowCopy {
+	// Web views and Electron apps answer at app level only: copy instead.
+	return m.copySelection(app.PID)
+}
+
+// copySelection copies the app's selection with Cmd+C and puts back what the
+// clipboard held before, so reading a selection never costs the reader what
+// they had copied.
+func (m *monitor) copySelection(pid int) string {
+	if m.app != nil {
+		defer m.app.keepClipboard()()
+	}
+	copied, err := m.desktop.CopySelection(pid)
+	if err != nil {
 		return ""
 	}
-	// Web views and Electron apps answer at app level only: copy instead.
-	if copied, err := m.desktop.CopySelection(app.PID); err == nil {
-		return copied
-	}
-	return ""
+	return copied
 }
 
 // currentURL reads the document URL of the frontmost window, which browsers
@@ -481,9 +439,9 @@ func (a *app) toggleMonitor() {
 	_ = a.cfg.save()
 	a.applyMonitorState()
 	if a.cfg.MonitorEnabled {
-		a.setStatus("划词监控已开启")
+		a.announce("划词监控已开启")
 	} else {
-		a.setStatus("划词监控已关闭")
+		a.announce("划词监控已关闭")
 	}
 }
 
