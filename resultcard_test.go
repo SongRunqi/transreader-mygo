@@ -50,7 +50,7 @@ func textCardApp(t *testing.T) *app {
 // sample page has it: the Chinese, the grammar under it, and the actions.
 func TestResultCardShowsTranslationAndGrammar(t *testing.T) {
 	a := textCardApp(t)
-	tt := ui.NewTester(a.resultCardView, cardTextW, cardMaxH)
+	tt := ui.NewTester(a.resultCardView, cardTextW+2*cardShadowPad, cardMaxH+2*cardShadowPad)
 	for _, want := range []string{
 		"译文", "目标不是赢，而是学习。", "语法结构", "主系表", "一般现在时",
 		"not…but 连接两个不定式。", "复制译文", "朗读原文", "在主窗口展开，可问 AI",
@@ -91,7 +91,7 @@ func cardWordsText(tt *ui.Tester) string {
 // for the next card.
 func TestResultCardFoldsGrammar(t *testing.T) {
 	a := textCardApp(t)
-	tt := ui.NewTester(a.resultCardView, cardTextW, cardMaxH)
+	tt := ui.NewTester(a.resultCardView, cardTextW+2*cardShadowPad, cardMaxH+2*cardShadowPad)
 	if err := tt.Click("语法结构"); err != nil {
 		t.Fatal(err)
 	}
@@ -117,7 +117,7 @@ func TestResultCardFoldsGrammar(t *testing.T) {
 // TestResultCardCopiesTranslation checks 复制译文.
 func TestResultCardCopiesTranslation(t *testing.T) {
 	a := textCardApp(t)
-	tt := ui.NewTester(a.resultCardView, cardTextW, cardMaxH)
+	tt := ui.NewTester(a.resultCardView, cardTextW+2*cardShadowPad, cardMaxH+2*cardShadowPad)
 	if err := tt.Click("复制译文"); err != nil {
 		t.Fatal(err)
 	}
@@ -138,7 +138,7 @@ func TestResultCardShowsSeveralSentences(t *testing.T) {
 	next := &cardPart{s: Sentence{EN: "It takes time."}}
 	a.card.Item.cards = append(a.card.Item.cards, next)
 	a.card.Item.Status = "loading"
-	tt := ui.NewTester(a.resultCardView, cardTextW, cardMaxH)
+	tt := ui.NewTester(a.resultCardView, cardTextW+2*cardShadowPad, cardMaxH+2*cardShadowPad)
 	for _, want := range []string{"It", "takes", "time.", "翻译中 · 第 2/2 句"} {
 		if !tt.HasText(want) {
 			t.Errorf("card lacks %q: %q", want, tt.Texts())
@@ -171,7 +171,7 @@ func TestResultCardStreams(t *testing.T) {
 	it := &item{ID: 7, Kind: kindTranslation, Text: sel, Source: "selection", Status: "loading", inCard: true,
 		cards: []*cardPart{part}}
 	a.card = &resultCard{Sel: barSelection{Text: sel}, Item: it}
-	tt := ui.NewTester(a.resultCardView, cardTextW, cardMaxH)
+	tt := ui.NewTester(a.resultCardView, cardTextW+2*cardShadowPad, cardMaxH+2*cardShadowPad)
 	if cardWordsText(tt) != sel || !tt.HasText("翻译中…") {
 		t.Errorf("card while the English streams: %q", tt.Texts())
 	}
@@ -227,7 +227,7 @@ func TestResultCardShowsWord(t *testing.T) {
 	it := &item{ID: 9, Kind: kindWord, Text: "presence", Source: "selection", Status: "loading", inCard: true}
 	a.items = []*item{it}
 	a.card = &resultCard{Sel: barSelection{Text: "presence", PID: 7}, Item: it, Word: true}
-	tt := ui.NewTester(a.resultCardView, cardWordW, cardMaxH)
+	tt := ui.NewTester(a.resultCardView, cardWordW+2*cardShadowPad, cardMaxH+2*cardShadowPad)
 	if !tt.HasText("presence") || !tt.HasText("查询中…") {
 		t.Errorf("loading card: %q", tt.Texts())
 	}
@@ -296,7 +296,7 @@ func TestResultCardCloses(t *testing.T) {
 	}
 
 	a = textCardApp(t)
-	tt := ui.NewTester(a.resultCardView, cardTextW, cardMaxH)
+	tt := ui.NewTester(a.resultCardView, cardTextW+2*cardShadowPad, cardMaxH+2*cardShadowPad)
 	if err := tt.Click("关闭"); err != nil {
 		t.Fatal(err)
 	}
@@ -371,7 +371,7 @@ func TestCardBounds(t *testing.T) {
 // part with children shows its role and meaning, and opens on a click.
 func TestResultCardFoldsTreeParts(t *testing.T) {
 	a := textCardApp(t)
-	tt := ui.NewTester(a.resultCardView, cardTextW, cardMaxH)
+	tt := ui.NewTester(a.resultCardView, cardTextW+2*cardShadowPad, cardMaxH+2*cardShadowPad)
 	if !tt.HasText("▶ 表语 不是赢而是学习") {
 		t.Errorf("the 表语 part is not folded with its meaning: %q", tt.Texts())
 	}
@@ -402,7 +402,7 @@ func TestResultCardButtonsFollowTheState(t *testing.T) {
 	a.client, _ = newChatClient(a.cfg) // the retry asks a provider that is not set up
 	it := a.card.Item
 	it.cards, it.Status = nil, "loading"
-	tt := ui.NewTester(a.resultCardView, cardTextW, cardMaxH)
+	tt := ui.NewTester(a.resultCardView, cardTextW+2*cardShadowPad, cardMaxH+2*cardShadowPad)
 	if tt.HasText("复制译文") || tt.HasText("重试") {
 		t.Errorf("loading card: %q", tt.Texts())
 	}
@@ -426,7 +426,7 @@ func TestResultCardButtonsFollowTheState(t *testing.T) {
 // the card shows.
 func TestResultCardSaysWhenMoreIsBelow(t *testing.T) {
 	a := textCardApp(t)
-	tt := ui.NewTester(a.resultCardView, cardTextW, cardMaxH)
+	tt := ui.NewTester(a.resultCardView, cardTextW+2*cardShadowPad, cardMaxH+2*cardShadowPad)
 	if tt.HasText("下面还有内容") {
 		t.Errorf("a short card says more is below: %q", tt.Texts())
 	}
@@ -446,7 +446,7 @@ func TestResultCardSaysWhenMoreIsBelow(t *testing.T) {
 func TestResultCardTreeOpensWhenSet(t *testing.T) {
 	a := textCardApp(t)
 	a.cfg.CardTreeExpanded = true
-	tt := ui.NewTester(a.resultCardView, cardTextW, cardMaxH)
+	tt := ui.NewTester(a.resultCardView, cardTextW+2*cardShadowPad, cardMaxH+2*cardShadowPad)
 	if !tt.HasText("(不定式) not to win 不是赢 ") {
 		t.Errorf("the tree is folded with the setting on: %q", tt.Texts())
 	}
@@ -470,7 +470,7 @@ func TestResultCardListsEverySentenceFirst(t *testing.T) {
 	sel := "Reading slowly helps. It takes time."
 	it := &item{ID: 9, Kind: kindTranslation, Text: sel, Source: "selection", Status: "loading", inCard: true}
 	a.card = &resultCard{Sel: barSelection{Text: sel}, Item: it}
-	tt := ui.NewTester(a.resultCardView, cardTextW, cardMaxH)
+	tt := ui.NewTester(a.resultCardView, cardTextW+2*cardShadowPad, cardMaxH+2*cardShadowPad)
 	for _, want := range []string{"Reading", "helps.", "It", "time.", "翻译中 · 第 1/2 句"} {
 		if !tt.HasText(want) {
 			t.Errorf("card lacks %q before any answer: %q", want, tt.Texts())
@@ -487,7 +487,7 @@ func TestResultCardListsEverySentenceFirst(t *testing.T) {
 // card, as the height it measured showed only in the frame after.
 func TestResultCardRefitsWithoutThePointer(t *testing.T) {
 	a := textCardApp(t)
-	tt := ui.NewTester(a.resultCardView, cardTextW, cardMaxH)
+	tt := ui.NewTester(a.resultCardView, cardTextW+2*cardShadowPad, cardMaxH+2*cardShadowPad)
 	tt.Frame()
 	open := a.cardH
 
@@ -520,7 +520,7 @@ func TestResultCardRefitsWithoutThePointer(t *testing.T) {
 // of what to do with it there, in the card and not in the main window.
 func TestResultCardWordsLookUpAndPick(t *testing.T) {
 	a := textCardApp(t)
-	tt := ui.NewTester(a.resultCardView, cardTextW, cardMaxH)
+	tt := ui.NewTester(a.resultCardView, cardTextW+2*cardShadowPad, cardMaxH+2*cardShadowPad)
 	if err := tt.Click("goal"); err != nil {
 		t.Fatal(err)
 	}
@@ -530,8 +530,13 @@ func TestResultCardWordsLookUpAndPick(t *testing.T) {
 	if pop == nil || !pop.Card || pop.Word != "goal" || pop.Sentence != 0 {
 		t.Fatalf("a click on a word looked up %+v", pop)
 	}
+	// The lookup's own answer (no API key here) may come before or after
+	// this one: a copy of the popup, which it no longer answers, holds it.
 	a.mu.Lock()
-	pop.Loading, pop.Result = false, &wordResult{Word: "goal", Meanings: []wordMeaning{{Pos: "n.", ZH: "目标；球门"}}}
+	answered := *pop
+	answered.Loading, answered.Err = false, ""
+	answered.Result = &wordResult{Word: "goal", Meanings: []wordMeaning{{Pos: "n.", ZH: "目标；球门"}}}
+	a.wordPop = &answered
 	a.mu.Unlock()
 	tt.Frame()
 	for _, want := range []string{"目标；球门", "n."} {
@@ -567,5 +572,41 @@ func TestResultCardWordsLookUpAndPick(t *testing.T) {
 	a.closeResultCard()
 	if a.currentSelection() != nil {
 		t.Error("the card's pick outlived the card")
+	}
+}
+
+// TestCardPanelKeepsItsSize checks that the card's panel is placed once for
+// the tallest card on its side of the selection, and does not move or resize
+// as the card grows in it: each native resize showed the last frame
+// stretched for a moment, so a card growing line by line flickered. The card
+// and the part of the panel that takes the pointer follow its height.
+func TestCardPanelKeepsItsSize(t *testing.T) {
+	area := mygo.Rectangle{X: 0, Y: 25, Width: 1440, Height: 875}
+	for _, at := range []mygo.Point{{X: 400, Y: 300}, {X: 1300, Y: 800}} {
+		sel := barSelection{At: at, HasPoint: true}
+		var anchor cardAnchor
+		panel, shown, _ := cardPanel(sel, at, cardTextW, 0, area, &anchor)
+		for _, h := range []int{180, 320, 500, cardMaxH} {
+			p, s, r := cardPanel(sel, at, cardTextW, h, area, &anchor)
+			if p != panel {
+				t.Errorf("at %v the panel moved from %+v to %+v as the card grew to %d", at, panel, p, h)
+			}
+			if s.Height < shown.Height {
+				t.Errorf("at %v the card shrank to %+v growing to %d", at, s, h)
+			}
+			if r.Width != s.Width || r.Height != s.Height || r.X != s.X-p.X || r.Y != s.Y-p.Y {
+				t.Errorf("at %v the region %+v is not the card %+v in the panel %+v", at, r, s, p)
+			}
+			if s.Y < p.Y+cardShadowPad || s.Y+s.Height > p.Y+p.Height-cardShadowPad {
+				t.Errorf("at %v the card %+v is outside its panel %+v", at, s, p)
+			}
+			if anchor.up && s.Y+s.Height != p.Y+p.Height-cardShadowPad {
+				t.Errorf("at %v the card over the selection %+v is not at the bottom of its panel %+v", at, s, p)
+			}
+			if !anchor.up && s.Y != p.Y+cardShadowPad {
+				t.Errorf("at %v the card under the selection %+v is not at the top of its panel %+v", at, s, p)
+			}
+			shown = s
+		}
 	}
 }

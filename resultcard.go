@@ -44,6 +44,9 @@ const (
 	// it shows.
 	cardStartH = 120
 	cardPad    = 16
+	// cardShadowPad is the room around the card, inside its panel, for the
+	// shadow it draws.
+	cardShadowPad = 20
 	// cardCopiedFor is how long 已复制 shows.
 	cardCopiedFor = 1200 * time.Millisecond
 )
@@ -88,6 +91,8 @@ func (a *app) closeResultCard() {
 	a.dropCardPicksLocked()
 	a.mu.Unlock()
 	if w := a.cardWin.Load(); had && w != nil && !w.IsDestroyed() {
+		// No region while hidden: the pointer is no longer watched.
+		w.SetInputRegion(nil)
 		w.Hide()
 	}
 }
@@ -178,8 +183,35 @@ func cardBounds(sel barSelection, at mygo.Point, w, measured int, area mygo.Rect
 	return mygo.Rectangle{X: anchor.x, Y: anchor.edge, Width: w, Height: h}
 }
 
+// cardPanel is where the card's panel goes and what of it shows: the panel
+// as tall as the card can grow on its side of the selection, with room
+// around it for the card's shadow; the card at the height it measured; and
+// the card's place in the panel, which alone takes the pointer. The panel
+// does not change as the card grows; the card and its place do.
+func cardPanel(sel barSelection, at mygo.Point, w, measured int, area mygo.Rectangle, anchor *cardAnchor) (panel, shown, region mygo.Rectangle) {
+	full := cardBounds(sel, at, w, cardMaxH, area, anchor)
+	shown = cardBounds(sel, at, w, measured, area, anchor)
+	panel = mygo.Rectangle{
+		X:      full.X - cardShadowPad,
+		Y:      full.Y - cardShadowPad,
+		Width:  full.Width + 2*cardShadowPad,
+		Height: full.Height + 2*cardShadowPad,
+	}
+	region = mygo.Rectangle{X: shown.X - panel.X, Y: shown.Y - panel.Y, Width: shown.Width, Height: shown.Height}
+	return panel, shown, region
+}
+
 // placeResultCard shows the card beside the selection, making its panel the
 // first time. It does nothing until the app runs.
+//
+// The panel is as tall as the card can grow on its side of the selection,
+// and transparent: the card is drawn in it at the height it measured, and
+// grows inside it as the answer streams in. The panel itself is not resized
+// as the card grows: each native resize showed the last frame stretched to
+// the new size until the next frame of that size drew (the GPU layer scales
+// its contents to the window), so a card resized with every line flickered
+// as it expanded. Only the card takes the pointer; the rest of the panel
+// lets it through to the app under it.
 func (a *app) placeResultCard() {
 	if a.win == nil {
 		return
@@ -198,26 +230,35 @@ func (a *app) placeResultCard() {
 		}
 		area := mygo.Screen.DisplayNearestPoint(at).WorkArea
 		w := cardWidth(card)
-		b := cardBounds(card.Sel, at, w, measured, area, &card.anchor)
-		x, y, h := b.X, b.Y, b.Height
+		b, shown, place := cardPanel(card.Sel, at, w, measured, area, &card.anchor)
+		region := []mygo.Rectangle{place}
+		room := b.Height - 2*cardShadowPad
+		a.mu.Lock()
+		if a.card != card {
+			a.mu.Unlock()
+			return // another card took its place
+		}
+		changed := a.cardRect != shown || a.cardRoom != room || a.cardUp != card.anchor.up
+		a.cardRoom, a.cardUp, a.cardRect = room, card.anchor.up, shown
+		a.mu.Unlock()
 
 		win := a.cardWin.Load()
 		if win == nil || win.IsDestroyed() {
 			win = mygo.NewWindow(mygo.WindowOptions{
 				Title:           "TransReader 结果",
-				Width:           w,
-				Height:          h,
-				X:               x,
-				Y:               y,
+				Width:           b.Width,
+				Height:          b.Height,
+				X:               b.X,
+				Y:               b.Y,
 				Hidden:          true,
 				Panel:           true,
 				AlwaysOnTop:     true,
 				Frameless:       true,
-				CornerRadius:    12,
+				Transparent:     true,
+				DisableShadow:   true,
 				DisableResize:   true,
 				DisableMinimize: true,
 				DisableMaximize: true,
-				BackgroundColor: "light-dark(#FAF9F7, #1C1B19)",
 				Content:         ui.View(a.resultCardView),
 			})
 			win.OnClose(func(e *mygo.CloseEvent) {
@@ -231,14 +272,27 @@ func (a *app) placeResultCard() {
 				a.closeResultCard()
 			})
 			a.cardWin.Store(win)
+			changed = true
 		}
-		// One move for size and place, and none when they are what the card
-		// has: the card resizes with every line that streams in, and each
-		// move is a native call on the main thread, where the card draws.
+		// The panel moves and resizes only for a new card, which may go
+		// elsewhere and be wider or narrower: as the card grows, only the
+		// part of the panel that takes the pointer does.
 		if win.Bounds() != b {
 			win.SetBounds(b)
 		}
-		if !win.IsVisible() {
+		visible := win.IsVisible()
+		if changed || !visible {
+			win.SetInputRegion(region)
+		}
+		if !visible {
+			// Unseen until it drew this card (revealResultCard): shown
+			// again, the panel would show the frame it hid with, the last
+			// card's, before this one's.
+			win.SetOpacity(0)
+			a.mu.Lock()
+			a.cardReveal = cardRevealFrames
+			a.mu.Unlock()
+			time.AfterFunc(cardRevealWait, func() { a.revealResultCardNow(win) })
 			// Inactive, as the bar is: the app the text is in keeps the
 			// keyboard and its selection.
 			win.ShowInactive()
@@ -247,8 +301,49 @@ func (a *app) placeResultCard() {
 	})
 }
 
-// fitResultCard sizes the card to the height its view measured, when that
-// changed: the answer streams in, a section folds.
+const (
+	// cardRevealFrames is how many frames of a new card draw before its
+	// panel shows: the first is presented by the time the second draws.
+	cardRevealFrames = 2
+	// cardRevealWait shows the panel anyway if its frames are slow to come.
+	cardRevealWait = 250 * time.Millisecond
+)
+
+// revealResultCard runs as the card draws a frame of what it shows: once
+// cardRevealFrames have drawn since its panel came up, the panel shows.
+func (a *app) revealResultCard(c *ui.Context) {
+	a.mu.Lock()
+	if a.cardReveal <= 0 {
+		a.mu.Unlock()
+		return
+	}
+	a.cardReveal--
+	done := a.cardReveal == 0
+	a.mu.Unlock()
+	if !done {
+		c.Invalidate()
+		return
+	}
+	if w := a.cardWin.Load(); w != nil && !w.IsDestroyed() {
+		w.SetOpacity(1)
+	}
+}
+
+// revealResultCardNow shows the card's panel if it is still unseen.
+func (a *app) revealResultCardNow(win *mygo.Window) {
+	a.mu.Lock()
+	pending := a.cardReveal > 0
+	a.cardReveal = 0
+	a.mu.Unlock()
+	if pending && !win.IsDestroyed() {
+		win.SetOpacity(1)
+	}
+}
+
+// fitResultCard keeps the height the card's view measured, when that
+// changed: the answer streams in, a section folds. The card draws at that
+// height in its panel, and the part of the panel that takes the pointer
+// follows it.
 func (a *app) fitResultCard(h int) {
 	a.mu.Lock()
 	if a.card == nil || absInt(h-a.cardH) <= 1 {
@@ -263,7 +358,8 @@ func (a *app) fitResultCard(h int) {
 	a.placeResultCard()
 }
 
-// pointerOnCard reports whether the pointer is over the card.
+// pointerOnCard reports whether the pointer is over the card: the card
+// itself, not the transparent rest of its panel.
 func (a *app) pointerOnCard() bool {
 	win := a.cardWin.Load()
 	if win == nil || win.IsDestroyed() || !win.IsVisible() {
@@ -273,7 +369,9 @@ func (a *app) pointerOnCard() bool {
 	if !ok {
 		return false
 	}
-	b := win.Bounds()
+	a.mu.Lock()
+	b := a.cardRect
+	a.mu.Unlock()
 	return p.X >= b.X && p.X < b.X+b.Width && p.Y >= b.Y && p.Y < b.Y+b.Height
 }
 
@@ -313,6 +411,7 @@ func (a *app) resultCardView(c *ui.Context) {
 	if card != nil {
 		copied = card.copied
 	}
+	room, up := a.cardRoom, a.cardUp
 	a.mu.Unlock()
 
 	// The tree's pieces explain themselves on a double click in the main
@@ -321,34 +420,53 @@ func (a *app) resultCardView(c *ui.Context) {
 	a.drawingCard = true
 	defer func() { a.drawingCard = false }()
 
-	ui.Column(c).Fill().Children(func() {
+	// The panel is transparent, and as tall as the card can grow: the card
+	// is drawn in it, under the selection from the panel's top or over it
+	// from its bottom, so that it grows away from the selection.
+	root := ui.Column(c).Fill().Padding(cardShadowPad)
+	if up {
+		root.Justify(ui.End)
+	}
+	root.Children(func() {
 		if card == nil {
 			return
 		}
-		inner := ui.Column(c).Shrink(0).Padding(14, cardPad, 12, cardPad)
-		inner.Children(func() {
-			if card.Word {
-				a.cardWordBody(c, pal, card)
-			} else {
-				a.cardTextBody(c, pal, card)
-			}
-			a.cardFooter(c, pal, card, copied)
-		})
-		// The card takes the height its content measured. What an element
-		// measured shows only in the next frame, so when this frame laid
-		// the content out at another height than the last one — a line
-		// streamed in, the translation ended or failed, a section folded —
-		// it asks for that frame at once rather than waiting for the
-		// pointer to move.
-		last := inner.Bounds().H
-		if last > 0 {
-			a.fitResultCard(int(math.Ceil(float64(last))))
+		panel := ui.Column(c).Shrink(0).Radius(12).Clip().
+			Background(pal.bg).Border(1, pal.border).
+			Shadow(0, 8, 24, 0, ui.RGBA(0, 0, 0, 0.18))
+		if room > 0 {
+			panel.MaxHeight(float32(room))
 		}
-		inner.Draw(func(_ *ui.Painter, r ui.Rect) {
-			if math.Abs(float64(r.H-last)) > 0.5 {
-				c.Invalidate()
-			}
-		})
+		panel.Children(func() { a.resultCardContent(c, pal, card, copied) })
+	})
+}
+
+// resultCardContent is what the card shows, measured as it lays out: the
+// card takes the height of it.
+func (a *app) resultCardContent(c *ui.Context, pal palette, card *resultCard, copied bool) {
+	inner := ui.Column(c).Shrink(0).Padding(14, cardPad, 12, cardPad)
+	inner.Children(func() {
+		if card.Word {
+			a.cardWordBody(c, pal, card)
+		} else {
+			a.cardTextBody(c, pal, card)
+		}
+		a.cardFooter(c, pal, card, copied)
+	})
+	// The card takes the height its content measured. What an element
+	// measured shows only in the next frame, so when this frame laid the
+	// content out at another height than the last one — a line streamed
+	// in, the translation ended or failed, a section folded — it asks for
+	// that frame at once rather than waiting for the pointer to move.
+	last := inner.Bounds().H
+	if last > 0 {
+		a.fitResultCard(int(math.Ceil(float64(last))))
+		a.revealResultCard(c)
+	}
+	inner.Draw(func(_ *ui.Painter, r ui.Rect) {
+		if math.Abs(float64(r.H-last)) > 0.5 {
+			c.Invalidate()
+		}
 	})
 }
 
