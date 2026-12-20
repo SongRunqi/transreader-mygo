@@ -440,6 +440,44 @@ func TestResultCardSaysWhenMoreIsBelow(t *testing.T) {
 	}
 }
 
+// TestResultCardKeepsItsHeightAsItScrolls checks that a card whose body
+// scrolls keeps its height all the way down: the line saying more is below
+// went once the end showed, and the card shrank, then grew back as it
+// scrolled up again.
+func TestResultCardKeepsItsHeightAsItScrolls(t *testing.T) {
+	a := textCardApp(t)
+	s := cardTestSentence()
+	s.Tip = strings.Repeat("这是一条很长的讲解。", 80)
+	a.card.Item.cards[0].s = s
+	tt := ui.NewTester(a.resultCardView, cardTextW+2*cardShadowPad, cardMaxH+2*cardShadowPad)
+	settle := func() {
+		for i := 0; i < 4; i++ {
+			tt.Frame()
+			tt.Advance(50 * time.Millisecond)
+		}
+	}
+	settle()
+	if a.cardScroll.MaxY <= 1 {
+		t.Fatalf("the long card does not scroll: MaxY %v", a.cardScroll.MaxY)
+	}
+	top := a.cardH
+
+	a.cardScroll.Y = a.cardScroll.MaxY
+	settle()
+	if a.cardH != top {
+		t.Errorf("the card is %d tall scrolled to the end, %d at the top", a.cardH, top)
+	}
+	if _, ok := tt.Find("向下滚动"); ok {
+		t.Error("the line still offers to scroll down at the end")
+	}
+
+	a.cardScroll.Y = 0
+	settle()
+	if a.cardH != top {
+		t.Errorf("the card is %d tall scrolled back up, %d before", a.cardH, top)
+	}
+}
+
 // TestResultCardTreeOpensWhenSet checks the setting that opens the card's
 // tree: its top-level parts show their children from the start, while the
 // sentence streams as once it is done.

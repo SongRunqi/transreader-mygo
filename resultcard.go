@@ -1080,24 +1080,33 @@ func (a *app) copyCardTranslation(c *ui.Context, card *resultCard) {
 }
 
 // cardBody is the part of the card that scrolls. When more of it is below
-// what shows, a line under it says so, and a click on it scrolls down.
+// what shows, a line under it says so, and a click on it scrolls down. A
+// body that scrolls keeps that line's room all the way down, the line only
+// fading once the end shows: the card takes the height of what it shows,
+// and a line that came and went grew and shrank the card as it scrolled.
 func (a *app) cardBody(c *ui.Context, pal palette, top float32, children func()) {
 	ui.Scroll(c).ScrollbarInsets(6, 2, 6, 0).MaxHeight(cardBodyMax).Margin(top, 0, 0, 0).
 		TrackScroll(&a.cardScroll).Children(func() {
 		ui.Column(c).Padding(0, scrollbarWidth, 0, 0).Children(children)
 	})
-	if a.cardScroll.MaxY <= 1 || a.cardScroll.Y >= a.cardScroll.MaxY-1 {
+	if a.cardScroll.MaxY <= 1 {
 		return
 	}
-	more := ui.Row(c).AlignItems(ui.Center).Justify(ui.Center).Gap(4).Padding(3, 0).
-		Radius(6).Cursor(ui.CursorPointer).BorderWidth(1, 0, 0, 0).BorderColor(pal.border)
-	if more.Hovered() {
-		more.Background(pal.text.Alpha(0.04))
-	}
+	below := a.cardScroll.Y < a.cardScroll.MaxY-1
+	more := ui.Row(c.Key("card-more")).AlignItems(ui.Center).Justify(ui.Center).Gap(4).Padding(3, 0).
+		Radius(6).BorderWidth(1, 0, 0, 0).BorderColor(pal.border)
 	more.Children(func() {
 		ui.Icon(c, iconChevronDown).FontSize(9).TextColor(pal.muted)
 		ui.Text(c, "下面还有内容").FontSize(11).TextColor(pal.muted)
 	})
+	if !below {
+		more.Opacity(0).PassThrough()
+		return
+	}
+	more.Cursor(ui.CursorPointer)
+	if more.Hovered() {
+		more.Background(pal.text.Alpha(0.04))
+	}
 	more.Label("向下滚动")
 	if more.Clicked() {
 		a.cardScroll.ScrollTo(a.cardScroll.X, a.cardScroll.Y+cardBodyMax*0.8, ui.Smooth)
