@@ -94,8 +94,8 @@ func (h *history) insights(rng int, now time.Time, savedAt []string) (statsInsig
 	from, days := statsPeriod(rng, now)
 	to := now.Add(time.Minute)
 	if from.IsZero() {
-		// No upper bound for 全部: rows the Python version wrote with a text
-		// timestamp compare above every number, so a bound would drop them.
+		// No bound at all for 全部, so a row whose time cannot be read is
+		// still counted.
 		to = time.Time{}
 	}
 	d, err := h.buildDigest(from, to, days)
