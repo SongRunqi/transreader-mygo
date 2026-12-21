@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"regexp"
 	"strings"
+
+	"transreader-go/internal/apperr"
 )
 
 // Chunk is one piece of a sentence's grammar tree. A leaf has EN and ZH; a
@@ -380,7 +382,7 @@ func translateText(ctx context.Context, cfg *Config, client *chatClient, text st
 		return sentences, err
 	}
 	if len(sentences) == 0 {
-		return nil, cliErrorf("bad_model_output", "模型没有返回可解析的句子")
+		return nil, apperr.New("bad_model_output", "模型没有返回可解析的句子")
 	}
 	return sentences, nil
 }

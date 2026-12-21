@@ -8,6 +8,8 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"transreader-go/internal/apperr"
 )
 
 // cliChunkList is the analysis block in a sentence the CLI writes. It is a
@@ -62,10 +64,10 @@ func cmdTranslate(c *cliContext, args []string) (any, []string, error) {
 		return nil, nil, err
 	}
 	if *mode != "" && *mode != "read" && *mode != "analyze" {
-		return nil, nil, cliErrorHint("usage", "--mode 只能是 read 或 analyze", "")
+		return nil, nil, apperr.WithHint("usage", "--mode 只能是 read 或 analyze", "")
 	}
 	if *engine != "" && *engine != engineAI && *engine != engineDeepL {
-		return nil, nil, cliErrorHint("usage", "--engine 只能是 ai 或 deepl", "")
+		return nil, nil, apperr.WithHint("usage", "--engine 只能是 ai 或 deepl", "")
 	}
 
 	text, err := readCLIText(fs.Args(), *file)
@@ -82,16 +84,16 @@ func cmdTranslate(c *cliContext, args []string) (any, []string, error) {
 	}
 	switch {
 	case cfg.useDeepL() && len(cfg.DeepLKeys) == 0:
-		return nil, nil, cliErrorHint("no_api_key", "未配置 DeepL API Key",
+		return nil, nil, apperr.WithHint("no_api_key", "未配置 DeepL API Key",
 			"在 TransReader 设置的「翻译引擎」里添加，或修改 "+configPath())
 	case !cfg.useDeepL() && cfg.apiKey() == "":
-		return nil, nil, cliErrorHint("no_api_key",
+		return nil, nil, apperr.WithHint("no_api_key",
 			fmt.Sprintf("未配置 %s 的 API Key", cfg.provider().Name),
 			"在 TransReader 设置里填写，或修改 "+configPath())
 	}
 	client, err := newChatClient(cfg)
 	if err != nil {
-		return nil, nil, cliErrorHint("config", "代理设置无效："+err.Error(), "")
+		return nil, nil, apperr.WithHint("config", "代理设置无效："+err.Error(), "")
 	}
 	if *timeout <= 0 {
 		*timeout = int(cfg.timeout() / time.Second)
@@ -159,20 +161,20 @@ func cmdWord(c *cliContext, args []string) (any, []string, error) {
 		return nil, nil, err
 	}
 	if fs.NArg() != 1 {
-		return nil, nil, cliErrorHint("usage", "用法：transreader word <word>", "")
+		return nil, nil, apperr.WithHint("usage", "用法：transreader word <word>", "")
 	}
 	word := strings.TrimSpace(fs.Arg(0))
 	if word == "" {
-		return nil, nil, cliErrorHint("usage", "单词为空", "")
+		return nil, nil, apperr.WithHint("usage", "单词为空", "")
 	}
 	if !wordRe.MatchString(word) {
-		return nil, nil, cliErrorHint("not_a_word", "这不是一个英文单词："+word, "句子请用 transreader translate")
+		return nil, nil, apperr.WithHint("not_a_word", "这不是一个英文单词："+word, "句子请用 transreader translate")
 	}
 
 	cfg := loadConfig()
 	client, err := newChatClient(cfg)
 	if err != nil {
-		return nil, nil, cliErrorHint("config", "代理设置无效："+err.Error(), "")
+		return nil, nil, apperr.WithHint("config", "代理设置无效："+err.Error(), "")
 	}
 
 	var result wordResult
@@ -183,13 +185,13 @@ func cmdWord(c *cliContext, args []string) (any, []string, error) {
 		if r, ok := youdaoLookup(context.Background(), cfg, word); ok {
 			result = r
 		} else {
-			return nil, nil, cliErrorf("not_found", "有道没有找到这个词：%s", word)
+			return nil, nil, apperr.New("not_found", "有道没有找到这个词：%s", word)
 		}
 	default:
 		result = lookupWord(context.Background(), cfg, client, word)
 	}
 	if result.Error != "" {
-		return nil, nil, cliErrorHint("provider", result.Error, "检查 API Key、网络或代理设置")
+		return nil, nil, apperr.WithHint("provider", result.Error, "检查 API Key、网络或代理设置")
 	}
 
 	at := time.Now()
@@ -273,13 +275,13 @@ func readCLIText(args []string, file string) (string, error) {
 	case file == "-":
 		data, err := io.ReadAll(io.LimitReader(os.Stdin, 8<<20))
 		if err != nil {
-			return "", cliErrorf("io", "读 stdin 失败：%s", err.Error())
+			return "", apperr.New("io", "读 stdin 失败：%s", err.Error())
 		}
 		text = string(data)
 	case file != "":
 		data, err := os.ReadFile(file)
 		if err != nil {
-			return "", cliErrorf("io", "读文件失败：%s", err.Error())
+			return "", apperr.New("io", "读文件失败：%s", err.Error())
 		}
 		text = string(data)
 	default:
@@ -287,14 +289,14 @@ func readCLIText(args []string, file string) (string, error) {
 		if stat != nil && stat.Mode()&os.ModeCharDevice == 0 {
 			data, err := io.ReadAll(io.LimitReader(os.Stdin, 8<<20))
 			if err != nil {
-				return "", cliErrorf("io", "读 stdin 失败：%s", err.Error())
+				return "", apperr.New("io", "读 stdin 失败：%s", err.Error())
 			}
 			text = string(data)
 		}
 	}
 	text = strings.TrimSpace(text)
 	if text == "" {
-		return "", cliErrorHint("usage", "没有要翻译的文本", `用法：transreader translate "text" 或 pbpaste | transreader translate -`)
+		return "", apperr.WithHint("usage", "没有要翻译的文本", `用法：transreader translate "text" 或 pbpaste | transreader translate -`)
 	}
 	return text, nil
 }
@@ -302,14 +304,14 @@ func readCLIText(args []string, file string) (string, error) {
 func translateCLIError(err error) error {
 	switch {
 	case errors.Is(err, context.DeadlineExceeded):
-		return cliErrorHint("timeout", "请求超时", "用 --timeout 增加等待时间")
+		return apperr.WithHint("timeout", "请求超时", "用 --timeout 增加等待时间")
 	case errors.Is(err, context.Canceled):
-		return cliErrorf("canceled", "请求已取消")
+		return apperr.New("canceled", "请求已取消")
 	default:
-		var ce *cliError
+		var ce *apperr.Error
 		if errors.As(err, &ce) {
 			return ce
 		}
-		return cliErrorHint("provider", err.Error(), "检查 API Key、网络或服务商状态")
+		return apperr.WithHint("provider", err.Error(), "检查 API Key、网络或服务商状态")
 	}
 }

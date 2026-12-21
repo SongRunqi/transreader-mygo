@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"transreader-go/internal/apperr"
 )
 
 var skillCommands = map[string]commandFunc{
@@ -22,12 +24,12 @@ var skillCommands = map[string]commandFunc{
 
 func cmdSkill(c *cliContext, args []string) (any, []string, error) {
 	if len(args) == 0 {
-		return nil, nil, cliErrorHint("usage", "缺少子命令",
+		return nil, nil, apperr.WithHint("usage", "缺少子命令",
 			"可用：install, status, check, update, rollback, pin, unpin, uninstall, print")
 	}
 	fn, ok := skillCommands[args[0]]
 	if !ok {
-		return nil, nil, cliErrorHint("usage", "未知子命令："+args[0],
+		return nil, nil, apperr.WithHint("usage", "未知子命令："+args[0],
 			"可用：install, status, check, update, rollback, pin, unpin, uninstall, print")
 	}
 	return fn(c, args[1:])
@@ -178,7 +180,7 @@ func cmdSkillPin(c *cliContext, args []string) (any, []string, error) {
 		return nil, nil, err
 	}
 	if fs.NArg() != 1 {
-		return nil, nil, cliErrorHint("usage", "用法：transreader skill pin 1.4.0", "")
+		return nil, nil, apperr.WithHint("usage", "用法：transreader skill pin 1.4.0", "")
 	}
 	state, err := pinSkill(fs.Arg(0))
 	if err != nil {

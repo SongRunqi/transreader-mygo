@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+
+	"transreader-go/internal/apperr"
 )
 
 type setupOptions struct {
@@ -39,13 +41,13 @@ func cmdSetup(c *cliContext, args []string) (any, []string, error) {
 	}
 	mode := strings.ToLower(strings.TrimSpace(*skillMode))
 	if mode != "auto" && mode != "none" && mode != "all" {
-		return nil, nil, cliErrorHint("usage", "--skill 只能是 auto、none 或 all", "")
+		return nil, nil, apperr.WithHint("usage", "--skill 只能是 auto、none 或 all", "")
 	}
 	dir := *binDir
 	if dir == "" {
 		home, err := os.UserHomeDir()
 		if err != nil {
-			return nil, nil, cliErrorf("config", "找不到用户目录")
+			return nil, nil, apperr.New("config", "找不到用户目录")
 		}
 		dir = filepath.Join(home, ".local", "bin")
 	}
@@ -68,7 +70,7 @@ func setupTool(opts setupOptions) (setupResult, error) {
 	var result setupResult
 	exe, err := os.Executable()
 	if err != nil {
-		return result, cliErrorHint("io", "找不到当前可执行文件："+err.Error(), "")
+		return result, apperr.WithHint("io", "找不到当前可执行文件："+err.Error(), "")
 	}
 	if resolved, err := filepath.EvalSymlinks(exe); err == nil {
 		exe = resolved
@@ -102,32 +104,32 @@ func installShim(binDir, exe string, force bool) (string, error) {
 		dest += ".exe"
 	}
 	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
-		return "", cliErrorHint("io", "创建目录失败："+err.Error(), "")
+		return "", apperr.WithHint("io", "创建目录失败："+err.Error(), "")
 	}
 	if _, err := os.Lstat(dest); err == nil {
 		if sameFile(dest, exe) {
 			return dest, nil
 		}
 		if !force {
-			return "", cliErrorHint("skill_exists", "已存在同名命令："+dest,
+			return "", apperr.WithHint("skill_exists", "已存在同名命令："+dest,
 				"用 --force 替换，或换 --bin-dir")
 		}
 		if err := os.Remove(dest); err != nil {
-			return "", cliErrorHint("io", "替换命令失败："+err.Error(), "")
+			return "", apperr.WithHint("io", "替换命令失败："+err.Error(), "")
 		}
 	}
 	if runtime.GOOS == "windows" {
 		data, err := os.ReadFile(exe)
 		if err != nil {
-			return "", cliErrorHint("io", "读可执行文件失败："+err.Error(), "")
+			return "", apperr.WithHint("io", "读可执行文件失败："+err.Error(), "")
 		}
 		if err := os.WriteFile(dest, data, 0o755); err != nil {
-			return "", cliErrorHint("io", "写命令失败："+err.Error(), "")
+			return "", apperr.WithHint("io", "写命令失败："+err.Error(), "")
 		}
 		return dest, nil
 	}
 	if err := os.Symlink(exe, dest); err != nil {
-		return "", cliErrorHint("io", "创建链接失败："+err.Error(), "")
+		return "", apperr.WithHint("io", "创建链接失败："+err.Error(), "")
 	}
 	return dest, nil
 }

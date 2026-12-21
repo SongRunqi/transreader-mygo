@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"transreader-go/internal/apperr"
 )
 
 var historyCommands = map[string]commandFunc{
@@ -25,7 +27,7 @@ func cmdHistory(c *cliContext, args []string) (any, []string, error) {
 	if fn, ok := historyCommands[args[0]]; ok {
 		return fn(c, args[1:])
 	}
-	return nil, nil, cliErrorHint("usage", "未知子命令："+args[0],
+	return nil, nil, apperr.WithHint("usage", "未知子命令："+args[0],
 		"可用：sentences, words, writing, digest, search")
 }
 
@@ -42,7 +44,7 @@ func parseSince(value string, now time.Time) (time.Time, error) {
 		unit := value[len(value)-1]
 		n, err := strconv.Atoi(value[:len(value)-1])
 		if err != nil || n < 0 {
-			return time.Time{}, cliErrorHint("usage", "时间范围写法不对："+value, "例如 7d、24h、2026-11-01")
+			return time.Time{}, apperr.WithHint("usage", "时间范围写法不对："+value, "例如 7d、24h、2026-11-01")
 		}
 		switch unit {
 		case 'd':
@@ -58,7 +60,7 @@ func parseSince(value string, now time.Time) (time.Time, error) {
 			return t, nil
 		}
 	}
-	return time.Time{}, cliErrorHint("usage", "时间范围写法不对："+value, "例如 7d、24h、2026-11-01")
+	return time.Time{}, apperr.WithHint("usage", "时间范围写法不对："+value, "例如 7d、24h、2026-11-01")
 }
 
 func cmdHistorySentences(c *cliContext, args []string) (any, []string, error) {
@@ -86,13 +88,13 @@ func cmdHistorySentences(c *cliContext, args []string) (any, []string, error) {
 	}
 	if *tag != "" {
 		if _, ok := tagForName(*tag); !ok {
-			return nil, nil, cliErrorHint("usage", "未知语法标签："+*tag, "运行 transreader history digest 查看标签")
+			return nil, nil, apperr.WithHint("usage", "未知语法标签："+*tag, "运行 transreader history digest 查看标签")
 		}
 	}
 
 	store, err := openHistory()
 	if err != nil {
-		return nil, nil, cliErrorHint("db", "历史库打不开："+err.Error(), "")
+		return nil, nil, apperr.WithHint("db", "历史库打不开："+err.Error(), "")
 	}
 	defer store.close()
 
@@ -101,9 +103,9 @@ func cmdHistorySentences(c *cliContext, args []string) (any, []string, error) {
 		row, err := store.translationByID(*id)
 		if err != nil {
 			if err == sql.ErrNoRows {
-				return nil, nil, cliErrorf("not_found", "没有这条历史记录：%d", *id)
+				return nil, nil, apperr.New("not_found", "没有这条历史记录：%d", *id)
 			}
-			return nil, nil, cliErrorHint("db", "读历史失败："+err.Error(), "")
+			return nil, nil, apperr.WithHint("db", "读历史失败："+err.Error(), "")
 		}
 		withAnalysis := *full || strings.TrimSpace(*fields) == ""
 		for i, s := range row.Sentences {
@@ -114,7 +116,7 @@ func cmdHistorySentences(c *cliContext, args []string) (any, []string, error) {
 
 	rows, err := store.translationsFiltered(from, to, 5000, *q)
 	if err != nil {
-		return nil, nil, cliErrorHint("db", "读历史失败："+err.Error(), "")
+		return nil, nil, apperr.WithHint("db", "读历史失败："+err.Error(), "")
 	}
 	var warnings []string
 	truncated := len(rows) == 5000
@@ -209,12 +211,12 @@ func cmdHistoryWords(c *cliContext, args []string) (any, []string, error) {
 	}
 	store, err := openHistory()
 	if err != nil {
-		return nil, nil, cliErrorHint("db", "历史库打不开："+err.Error(), "")
+		return nil, nil, apperr.WithHint("db", "历史库打不开："+err.Error(), "")
 	}
 	defer store.close()
 	rows, err := store.wordLookupsFiltered(from, to, 5000, *q)
 	if err != nil {
-		return nil, nil, cliErrorHint("db", "读历史失败："+err.Error(), "")
+		return nil, nil, apperr.WithHint("db", "读历史失败："+err.Error(), "")
 	}
 
 	if *all {
@@ -306,12 +308,12 @@ func cmdHistoryWriting(c *cliContext, args []string) (any, []string, error) {
 	}
 	store, err := openHistory()
 	if err != nil {
-		return nil, nil, cliErrorHint("db", "历史库打不开："+err.Error(), "")
+		return nil, nil, apperr.WithHint("db", "历史库打不开："+err.Error(), "")
 	}
 	defer store.close()
 	rows, err := store.writingReviewsFiltered(from, to, *limit)
 	if err != nil {
-		return nil, nil, cliErrorHint("db", "读历史失败："+err.Error(), "")
+		return nil, nil, apperr.WithHint("db", "读历史失败："+err.Error(), "")
 	}
 	out := make([]map[string]any, 0, len(rows))
 	for _, r := range rows {
@@ -334,18 +336,18 @@ func cmdHistoryDigest(c *cliContext, args []string) (any, []string, error) {
 		return nil, nil, err
 	}
 	if *days <= 0 {
-		return nil, nil, cliErrorHint("usage", "--days 必须大于 0", "")
+		return nil, nil, apperr.WithHint("usage", "--days 必须大于 0", "")
 	}
 	now := time.Now()
 	from := now.AddDate(0, 0, -*days)
 	store, err := openHistory()
 	if err != nil {
-		return nil, nil, cliErrorHint("db", "历史库打不开："+err.Error(), "")
+		return nil, nil, apperr.WithHint("db", "历史库打不开："+err.Error(), "")
 	}
 	defer store.close()
 	d, err := store.buildDigest(from, now.Add(time.Minute), *days)
 	if err != nil {
-		return nil, nil, cliErrorHint("db", "统计历史失败："+err.Error(), "")
+		return nil, nil, apperr.WithHint("db", "统计历史失败："+err.Error(), "")
 	}
 	return d, nil, nil
 }
@@ -357,17 +359,17 @@ func cmdHistorySearch(c *cliContext, args []string) (any, []string, error) {
 		return nil, nil, err
 	}
 	if fs.NArg() != 1 {
-		return nil, nil, cliErrorHint("usage", "用法：transreader history search <text>", "")
+		return nil, nil, apperr.WithHint("usage", "用法：transreader history search <text>", "")
 	}
 	q := strings.TrimSpace(fs.Arg(0))
 	store, err := openHistory()
 	if err != nil {
-		return nil, nil, cliErrorHint("db", "历史库打不开："+err.Error(), "")
+		return nil, nil, apperr.WithHint("db", "历史库打不开："+err.Error(), "")
 	}
 	defer store.close()
 	rows, err := store.translationsFiltered(time.Time{}, time.Time{}, 200, q)
 	if err != nil {
-		return nil, nil, cliErrorHint("db", "搜索失败："+err.Error(), "")
+		return nil, nil, apperr.WithHint("db", "搜索失败："+err.Error(), "")
 	}
 	sentences := []map[string]any{}
 	for _, row := range rows {
@@ -384,7 +386,7 @@ func cmdHistorySearch(c *cliContext, args []string) (any, []string, error) {
 	}
 	words, err := store.wordLookupsFiltered(time.Time{}, time.Time{}, *limit, q)
 	if err != nil {
-		return nil, nil, cliErrorHint("db", "搜索失败："+err.Error(), "")
+		return nil, nil, apperr.WithHint("db", "搜索失败："+err.Error(), "")
 	}
 	wordOut := make([]map[string]any, 0, len(words))
 	for _, w := range words {

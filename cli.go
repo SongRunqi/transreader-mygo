@@ -9,38 +9,22 @@ import (
 	"log"
 	"os"
 	"strings"
+
+	"transreader-go/internal/apperr"
 )
 
 // cliSchema versions the JSON every command writes, so the skill can tell a
 // field it knows from one a newer version added.
 const cliSchema = "transreader.cli/1"
 
-// cliError is a failure with a code a script can branch on, rather than a
-// message it has to parse.
-type cliError struct {
-	Code    string `json:"code"`
-	Message string `json:"message"`
-	Hint    string `json:"hint,omitempty"`
-}
-
-func (e *cliError) Error() string { return e.Message }
-
-func cliErrorf(code, format string, args ...any) *cliError {
-	return &cliError{Code: code, Message: fmt.Sprintf(format, args...)}
-}
-
-func cliErrorHint(code, message, hint string) *cliError {
-	return &cliError{Code: code, Message: message, Hint: hint}
-}
-
 // cliEnvelope is the one object a command writes to stdout.
 type cliEnvelope struct {
-	Schema   string    `json:"schema"`
-	OK       bool      `json:"ok"`
-	Command  string    `json:"command"`
-	Data     any       `json:"data,omitempty"`
-	Error    *cliError `json:"error,omitempty"`
-	Warnings []string  `json:"warnings,omitempty"`
+	Schema   string        `json:"schema"`
+	OK       bool          `json:"ok"`
+	Command  string        `json:"command"`
+	Data     any           `json:"data,omitempty"`
+	Error    *apperr.Error `json:"error,omitempty"`
+	Warnings []string      `json:"warnings,omitempty"`
 }
 
 // cliContext carries what a command writes, so tests can run a command
@@ -105,7 +89,7 @@ func runCLI(args []string) (handled bool, code int) {
 		printCLIUsage(os.Stdout)
 		return true, 0
 	default:
-		return true, c.respond(cmd, nil, nil, cliErrorHint("usage",
+		return true, c.respond(cmd, nil, nil, apperr.WithHint("usage",
 			"未知命令："+cmd, "运行 transreader --help 查看命令列表"))
 	}
 }
@@ -123,13 +107,13 @@ func (c *cliContext) run(name string, fn commandFunc, args []string) int {
 // command prints its own usage rather than guessing.
 func (c *cliContext) runNested(name string, table map[string]commandFunc, args []string) int {
 	if len(args) == 0 {
-		return c.respond(name, nil, nil, cliErrorHint("usage",
+		return c.respond(name, nil, nil, apperr.WithHint("usage",
 			"缺少子命令", "可用："+strings.Join(sortedKeys(table), ", ")))
 	}
 	sub, rest := args[0], args[1:]
 	fn, ok := table[sub]
 	if !ok {
-		return c.respond(name+" "+sub, nil, nil, cliErrorHint("usage",
+		return c.respond(name+" "+sub, nil, nil, apperr.WithHint("usage",
 			"未知子命令："+sub, "可用："+strings.Join(sortedKeys(table), ", ")))
 	}
 	data, warnings, err := fn(c, rest)
@@ -140,9 +124,9 @@ func (c *cliContext) runNested(name string, table map[string]commandFunc, args [
 func (c *cliContext) respond(command string, data any, warnings []string, err error) int {
 	env := cliEnvelope{Schema: cliSchema, OK: err == nil, Command: command, Data: data, Warnings: warnings}
 	if err != nil {
-		var ce *cliError
+		var ce *apperr.Error
 		if !errors.As(err, &ce) {
-			ce = &cliError{Code: "runtime", Message: err.Error()}
+			ce = &apperr.Error{Code: "runtime", Message: err.Error()}
 		}
 		env.OK = false
 		env.Data = nil
@@ -195,9 +179,9 @@ func (c *cliContext) flagSet(name string) *flag.FlagSet {
 func (c *cliContext) parse(fs *flag.FlagSet, args []string) error {
 	if err := fs.Parse(reorderArgs(fs, args)); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
-			return cliErrorHint("usage", "已显示帮助", "")
+			return apperr.WithHint("usage", "已显示帮助", "")
 		}
-		return cliErrorHint("usage", err.Error(), "")
+		return apperr.WithHint("usage", err.Error(), "")
 	}
 	return nil
 }

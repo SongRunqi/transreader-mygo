@@ -19,6 +19,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"transreader-go/internal/apperr"
 )
 
 const (
@@ -175,12 +177,12 @@ func skillPublicKey() (ed25519.PublicKey, error) {
 		}
 	}
 	if text == "" {
-		return nil, cliErrorHint("config", "没有配置 skill 签名公钥",
+		return nil, apperr.WithHint("config", "没有配置 skill 签名公钥",
 			"在 mygo.json 的 skillUpdates.publicKey 或 updates.publicKey 里填写")
 	}
 	raw, err := base64.StdEncoding.DecodeString(text)
 	if err != nil || len(raw) != ed25519.PublicKeySize {
-		return nil, cliErrorf("config", "skill 公钥不是合法的 Ed25519 公钥")
+		return nil, apperr.New("config", "skill 公钥不是合法的 Ed25519 公钥")
 	}
 	return ed25519.PublicKey(raw), nil
 }
@@ -196,23 +198,23 @@ func skillHTTPClient() *http.Client {
 func fetchSkillBytes(ctx context.Context, client *http.Client, url string, limit int64) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
-		return nil, cliErrorf("network", "下载地址无效：%s", err)
+		return nil, apperr.New("network", "下载地址无效：%s", err)
 	}
 	req.Header.Set("User-Agent", "transreader/"+appVersion())
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, cliErrorHint("network", "下载失败："+err.Error(), "检查网络或代理设置")
+		return nil, apperr.WithHint("network", "下载失败："+err.Error(), "检查网络或代理设置")
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, cliErrorf("network", "下载返回 HTTP %d：%s", resp.StatusCode, url)
+		return nil, apperr.New("network", "下载返回 HTTP %d：%s", resp.StatusCode, url)
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if err != nil {
-		return nil, cliErrorf("network", "读取下载内容失败：%s", err)
+		return nil, apperr.New("network", "读取下载内容失败：%s", err)
 	}
 	if int64(len(data)) > limit {
-		return nil, cliErrorf("network", "下载内容超过 %d 字节", limit)
+		return nil, apperr.New("network", "下载内容超过 %d 字节", limit)
 	}
 	return data, nil
 }
@@ -222,7 +224,7 @@ func fetchSkillBytes(ctx context.Context, client *http.Client, url string, limit
 func fetchSkillRelease(ctx context.Context, manifestURL string, allowUnsigned bool) (skillReleaseManifest, []byte, error) {
 	var out skillReleaseManifest
 	if strings.TrimSpace(manifestURL) == "" {
-		return out, nil, cliErrorHint("config", "没有配置 skill 更新地址",
+		return out, nil, apperr.WithHint("config", "没有配置 skill 更新地址",
 			"在 mygo.json 的 skillUpdates.manifestURL 里填写")
 	}
 	client := skillHTTPClient()
@@ -237,35 +239,35 @@ func fetchSkillRelease(ctx context.Context, manifestURL string, allowUnsigned bo
 		}
 		sigText, err := fetchSkillBytes(ctx, client, skillSignatureURL(manifestURL), 4096)
 		if err != nil {
-			return out, nil, cliErrorHint("skill_signature", "没有下载到签名："+err.Error(),
+			return out, nil, apperr.WithHint("skill_signature", "没有下载到签名："+err.Error(),
 				"确认发布时上传了 "+filepath.Base(manifestURL)+".sig")
 		}
 		sig, err := base64.StdEncoding.DecodeString(strings.TrimSpace(string(sigText)))
 		if err != nil || len(sig) != ed25519.SignatureSize {
-			return out, nil, cliErrorf("skill_signature", "签名格式不对")
+			return out, nil, apperr.New("skill_signature", "签名格式不对")
 		}
 		if !ed25519.Verify(pub, raw, sig) {
-			return out, nil, cliErrorHint("skill_signature", "skill manifest 签名校验失败",
+			return out, nil, apperr.WithHint("skill_signature", "skill manifest 签名校验失败",
 				"可能下载被篡改，或发布密钥与 App 内置公钥不一致")
 		}
 	}
 	if err := json.Unmarshal(raw, &out); err != nil {
-		return out, nil, cliErrorf("skill_invalid", "skill manifest 不是合法 JSON：%s", err)
+		return out, nil, apperr.New("skill_invalid", "skill manifest 不是合法 JSON：%s", err)
 	}
 	if out.Schema != skillReleaseSchema {
-		return out, nil, cliErrorf("skill_invalid", "不支持的 manifest schema：%s", out.Schema)
+		return out, nil, apperr.New("skill_invalid", "不支持的 manifest schema：%s", out.Schema)
 	}
 	if out.Name != skillName {
-		return out, nil, cliErrorf("skill_invalid", "manifest 的 name 是 %q，应为 %q", out.Name, skillName)
+		return out, nil, apperr.New("skill_invalid", "manifest 的 name 是 %q，应为 %q", out.Name, skillName)
 	}
 	if compareVersions(out.Version, "0") <= 0 {
-		return out, nil, cliErrorf("skill_invalid", "manifest 缺少合法版本号")
+		return out, nil, apperr.New("skill_invalid", "manifest 缺少合法版本号")
 	}
 	if len(out.Files) == 0 {
-		return out, nil, cliErrorf("skill_invalid", "manifest 没有文件列表")
+		return out, nil, apperr.New("skill_invalid", "manifest 没有文件列表")
 	}
 	if !strings.HasPrefix(out.Archive.URL, "https://") && !strings.HasPrefix(out.Archive.URL, "http://") {
-		return out, nil, cliErrorf("skill_invalid", "archive.url 必须是 http(s) 地址")
+		return out, nil, apperr.New("skill_invalid", "archive.url 必须是 http(s) 地址")
 	}
 	return out, raw, nil
 }
@@ -273,12 +275,12 @@ func fetchSkillRelease(ctx context.Context, manifestURL string, allowUnsigned bo
 // skillCompatibility reports why a release cannot run here, or nil.
 func skillCompatibility(m skillReleaseManifest) error {
 	if m.MinAppVersion != "" && compareVersions(appVersion(), m.MinAppVersion) < 0 {
-		return cliErrorHint("skill_incompatible",
+		return apperr.WithHint("skill_incompatible",
 			fmt.Sprintf("skill %s 需要 App %s，当前是 %s", m.Version, m.MinAppVersion, appVersion()),
 			"先升级 TransReader，或用 --force 忽略（不保证可用）")
 	}
 	if missing := missingCapabilities(m.Requires); len(missing) > 0 {
-		return cliErrorHint("skill_incompatible",
+		return apperr.WithHint("skill_incompatible",
 			fmt.Sprintf("skill %s 需要当前版本没有的 CLI 能力：%s", m.Version, strings.Join(missing, ", ")),
 			"升级 TransReader，或等一个兼容的 skill 版本")
 	}
@@ -293,7 +295,7 @@ func downloadSkillArchive(ctx context.Context, m skillReleaseManifest) ([]byte, 
 	}
 	sum := sha256.Sum256(data)
 	if m.Archive.SHA256 != "" && !strings.EqualFold(hex.EncodeToString(sum[:]), m.Archive.SHA256) {
-		return nil, cliErrorHint("skill_invalid", "skill 压缩包 sha256 校验失败",
+		return nil, apperr.WithHint("skill_invalid", "skill 压缩包 sha256 校验失败",
 			"不要重试，先检查发布是否被篡改")
 	}
 	return data, nil
@@ -304,23 +306,23 @@ func downloadSkillArchive(ctx context.Context, m skillReleaseManifest) ([]byte, 
 func extractSkillArchive(data []byte, dir string) error {
 	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 	if err != nil {
-		return cliErrorf("skill_invalid", "skill 压缩包打不开：%s", err)
+		return apperr.New("skill_invalid", "skill 压缩包打不开：%s", err)
 	}
 	if len(zr.File) > 200 {
-		return cliErrorf("skill_invalid", "skill 压缩包文件过多")
+		return apperr.New("skill_invalid", "skill 压缩包文件过多")
 	}
 	var total int64
 	for _, f := range zr.File {
 		name := path.Clean(filepath.ToSlash(f.Name))
 		if name == "." || strings.HasPrefix(name, "../") || strings.HasPrefix(name, "/") || strings.Contains(name, "\\") {
-			return cliErrorf("skill_invalid", "skill 压缩包里有不安全的路径：%s", f.Name)
+			return apperr.New("skill_invalid", "skill 压缩包里有不安全的路径：%s", f.Name)
 		}
 		if f.Mode()&os.ModeSymlink != 0 {
-			return cliErrorf("skill_invalid", "skill 压缩包里有符号链接：%s", f.Name)
+			return apperr.New("skill_invalid", "skill 压缩包里有符号链接：%s", f.Name)
 		}
 		dest := filepath.Join(dir, filepath.FromSlash(name))
 		if rel, relErr := filepath.Rel(dir, dest); relErr != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
-			return cliErrorf("skill_invalid", "skill 压缩包里有不安全的路径：%s", f.Name)
+			return apperr.New("skill_invalid", "skill 压缩包里有不安全的路径：%s", f.Name)
 		}
 		if f.FileInfo().IsDir() {
 			if err := os.MkdirAll(dest, 0o755); err != nil {
@@ -329,11 +331,11 @@ func extractSkillArchive(data []byte, dir string) error {
 			continue
 		}
 		if f.UncompressedSize64 > 2<<20 {
-			return cliErrorf("skill_invalid", "skill 文件过大：%s", f.Name)
+			return apperr.New("skill_invalid", "skill 文件过大：%s", f.Name)
 		}
 		total += int64(f.UncompressedSize64)
 		if total > skillArchiveMax {
-			return cliErrorf("skill_invalid", "skill 解压后过大")
+			return apperr.New("skill_invalid", "skill 解压后过大")
 		}
 		if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
 			return err
@@ -365,21 +367,21 @@ func verifySkillFiles(dir string, files []skillReleaseFile) error {
 	for _, f := range files {
 		name := path.Clean(filepath.ToSlash(f.Path))
 		if name == "." || strings.HasPrefix(name, "../") || strings.HasPrefix(name, "/") {
-			return cliErrorf("skill_invalid", "manifest 里有不安全的路径：%s", f.Path)
+			return apperr.New("skill_invalid", "manifest 里有不安全的路径：%s", f.Path)
 		}
 		data, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(name)))
 		if err != nil {
-			return cliErrorf("skill_invalid", "skill 缺少文件：%s", f.Path)
+			return apperr.New("skill_invalid", "skill 缺少文件：%s", f.Path)
 		}
 		if f.Size > 0 && int64(len(data)) != f.Size {
-			return cliErrorf("skill_invalid", "skill 文件大小不对：%s", f.Path)
+			return apperr.New("skill_invalid", "skill 文件大小不对：%s", f.Path)
 		}
 		if f.SHA256 != "" && !strings.EqualFold(hashBytes(data), f.SHA256) {
-			return cliErrorf("skill_invalid", "skill 文件哈希不对：%s", f.Path)
+			return apperr.New("skill_invalid", "skill 文件哈希不对：%s", f.Path)
 		}
 	}
 	if _, err := os.Stat(filepath.Join(dir, "SKILL.md")); err != nil {
-		return cliErrorf("skill_invalid", "skill 压缩包里没有 SKILL.md")
+		return apperr.New("skill_invalid", "skill 压缩包里没有 SKILL.md")
 	}
 	return nil
 }
@@ -486,10 +488,10 @@ func installSkillRelease(m skillReleaseManifest, tree string, now time.Time) (st
 func rollbackSkill() (string, string, error) {
 	state := loadSkillState()
 	if state.PreviousPath == "" || state.PreviousVersion == "" {
-		return "", "", cliErrorHint("not_found", "没有可回滚的 skill 版本", "先运行 skill update")
+		return "", "", apperr.WithHint("not_found", "没有可回滚的 skill 版本", "先运行 skill update")
 	}
 	if _, err := os.Stat(state.PreviousPath); err != nil {
-		return "", "", cliErrorHint("not_found", "备份目录不存在："+state.PreviousPath, "")
+		return "", "", apperr.WithHint("not_found", "备份目录不存在："+state.PreviousPath, "")
 	}
 	canonical := globalSkillDir()
 	current, _ := readSkillManifest(canonical)
