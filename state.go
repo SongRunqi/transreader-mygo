@@ -104,7 +104,7 @@ type app struct {
 	cancels      map[int64]context.CancelFunc
 	words        []vocabEntry
 	reading      readingState
-	stats        statsData
+	stats        statsState
 	search       string
 	settingsForm settingsState
 
@@ -627,20 +627,6 @@ func (a *app) selectTab(i int) {
 		a.settingsForm = a.formFromConfig()
 	}
 	a.refresh()
-}
-
-// reloadStats recounts the Stats tab.
-func (a *app) reloadStats() {
-	if a.store == nil {
-		return
-	}
-	stats, err := a.store.stats()
-	if err != nil {
-		return
-	}
-	a.mu.Lock()
-	a.stats = stats
-	a.mu.Unlock()
 }
 
 // currentPart is the card being streamed: the last one while it is still

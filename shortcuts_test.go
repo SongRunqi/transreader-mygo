@@ -142,11 +142,12 @@ func TestOtherTabsScroll(t *testing.T) {
 
 	t.Run("stats", func(t *testing.T) {
 		a := newTestApp()
+		a.stats.data = sampleInsights()
 		for i := 0; i < 40; i++ {
-			a.stats.ByDay = append(a.stats.ByDay, dayCount{Day: fmt.Sprintf("day-%02d", i), Count: i + 1})
+			a.stats.data.Words = append(a.stats.data.Words, statsWord{Word: fmt.Sprintf("word%02d", i), Count: 2})
 		}
 		a.tab = tabStats
-		assertScrolls(t, a, "day-39")
+		assertScrolls(t, a, "word39")
 	})
 }
 
