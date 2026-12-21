@@ -19,7 +19,7 @@ func newTestApp() *app {
 func TestEmptyState(t *testing.T) {
 	a := newTestApp()
 	tt := ui.NewTester(a.view, 900, 700)
-	if !tt.HasText("点击菜单栏「译」→「截取翻译」") {
+	if !tt.HasText("在上面输入英文，或在任何应用里划词") {
 		t.Fatalf("texts %q", tt.Texts())
 	}
 }

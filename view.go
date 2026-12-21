@@ -181,7 +181,12 @@ func (a *app) content(c *ui.Context, pal palette) {
 	}
 }
 
-// resultsView lists the translations, newest first.
+// resultsWidth is how wide the translation tab's input and results run, as
+// the reading page does.
+const resultsWidth float32 = 720
+
+// resultsView is the input at the top and the translations under it, newest
+// first.
 func (a *app) resultsView(c *ui.Context, pal palette) {
 	a.mu.Lock()
 	items := make([]*item, len(a.items))
@@ -189,7 +194,7 @@ func (a *app) resultsView(c *ui.Context, pal palette) {
 	a.mu.Unlock()
 
 	ui.Column(c).Grow(1).Children(func() {
-		a.resultsToolbar(c, pal)
+		a.composer(c, pal)
 		a.queueChip(c, pal)
 		scroll := ui.Scroll(c).Grow(1).TrackScroll(&a.scroll)
 		if a.scrollTop {
@@ -198,8 +203,8 @@ func (a *app) resultsView(c *ui.Context, pal palette) {
 			a.scroll.Y = 0
 		}
 		scroll.Children(func() {
-			ui.Column(c).Padding(2, 10, 12, 10).Gap(28).Children(func() {
-				ui.Column(c).MaxWidth(900).AlignSelf(ui.Center).FillWidth().Children(func() {
+			ui.Column(c).Padding(2, 20, 12, 20).Gap(28).Children(func() {
+				ui.Column(c).MaxWidth(resultsWidth).AlignSelf(ui.Center).FillWidth().Children(func() {
 					a.permissionBanner(c, pal)
 					if len(items) == 0 {
 						a.emptyState(c, pal)
@@ -212,45 +217,6 @@ func (a *app) resultsView(c *ui.Context, pal palette) {
 			})
 		})
 	})
-}
-
-// resultsToolbar is the row above the results: the actions that used to sit in
-// the header, where the tabs are now.
-func (a *app) resultsToolbar(c *ui.Context, pal palette) {
-	ui.Row(c).Gap(6).AlignItems(ui.Center).Padding(10, 10, 4, 10).
-		Children(func() {
-			toolButton(c, pal, iconClipboard, "翻译剪贴板", func() { a.translateClipboard() })
-			toolButton(c, pal, iconPlay, "演示", func() { a.startDemo() })
-			ui.Spacer(c)
-			a.deeplUsageChip(c, pal)
-			if len(a.items) > 0 {
-				toolButton(c, pal, nil, "清空", func() {
-					a.mu.Lock()
-					a.items = nil
-					a.mu.Unlock()
-					a.refresh()
-				})
-			}
-		})
-}
-
-// toolButton is a small button of the results toolbar.
-func toolButton(c *ui.Context, pal palette, icon *ui.SVG, label string, onClick func()) {
-	el := ui.Row(c).Gap(5).Padding(4, 9).Radius(6).AlignItems(ui.Center).
-		Border(1, pal.border).Background(pal.tertiary)
-	if el.Hovered() {
-		el.Background(pal.secondaryBtn)
-	}
-	el.Children(func() {
-		if icon != nil {
-			ui.Icon(c, icon).FontSize(12).TextColor(pal.muted)
-		}
-		ui.Text(c, label).FontSize(12).TextColor(pal.muted)
-	})
-	el.Cursor(ui.CursorPointer).Label(label)
-	if el.Clicked() {
-		onClick()
-	}
 }
 
 // permissionBanner says so when the app cannot read other apps' text, which
@@ -281,11 +247,11 @@ func (a *app) permissionBanner(c *ui.Context, pal palette) {
 
 // emptyState is the hint shown before the first translation.
 func (a *app) emptyState(c *ui.Context, pal palette) {
-	ui.Column(c).Padding(80, 20).Gap(10).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, "点击菜单栏「译」→「截取翻译」").
-			FontSize(16).TextColor(pal.muted).TextAlign(ui.Center)
-		ui.Text(c, "框选屏幕上的英文文字，翻译结果将显示在这里").
-			FontSize(16).TextColor(pal.muted).TextAlign(ui.Center)
+	ui.Column(c).Padding(60, 20).Gap(8).AlignItems(ui.Center).Children(func() {
+		ui.Text(c, "在上面输入英文，或在任何应用里划词").
+			FontSize(14).TextColor(pal.muted).TextAlign(ui.Center)
+		ui.Text(c, "结果会出现在这里，也会存进「阅读」").
+			FontSize(14).TextColor(pal.muted).TextAlign(ui.Center)
 		ui.Spacer(c).Height(6)
 		if ui.Button(c, "看看流式效果").Clicked() {
 			a.startDemo()
@@ -314,6 +280,7 @@ func (a *app) translationBlock(c *ui.Context, pal palette, it *item, index int) 
 			// translation ends.
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Height(24).Children(func() {
 				ui.Text(c, it.Started.Format("15:04:05")).FontSize(12).TextColor(pal.muted)
+				sourceChip(c, pal, it)
 				ui.Spacer(c)
 				if label, col, busy := a.blockProgress(pal, it); busy {
 					progress := ui.Row(c.Key(fmt.Sprintf("progress-%d", it.ID))).AlignItems(ui.Center).Gap(6).Shrink(0)
@@ -454,5 +421,21 @@ func (a *app) queueChip(c *ui.Context, pal palette) {
 		if stop.Clicked() {
 			a.cancelAll()
 		}
+	})
+}
+
+// sourceChip is the small label beside a block's time that says where it came
+// from: typed here, a selection in which app, a capture.
+func sourceChip(c *ui.Context, pal palette, it *item) {
+	label := sourceLabel(it)
+	if label == "" {
+		return
+	}
+	fg, bg := pal.muted, pal.secondaryBtn
+	if it.Source == sourceInput {
+		fg, bg = pal.primary, pal.primary.Alpha(0.12)
+	}
+	ui.Box(c).Padding(1, 7).Radius(4).Background(bg).Shrink(0).Children(func() {
+		ui.Text(c, label).FontSize(11).TextColor(fg).SingleLine()
 	})
 }

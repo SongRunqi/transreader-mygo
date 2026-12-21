@@ -102,7 +102,7 @@ func (a *app) lookUpSelection(p *phraseSelection) {
 
 func (a *app) translateSelection(p *phraseSelection) {
 	a.clearSelection()
-	it := a.enqueue(p.Text, "paste")
+	it := a.enqueue(p.Text, "phrase")
 	if p.Item != nil {
 		a.noteSource(it, p.Item.SourceApp, p.Item.SourceURL)
 	}
