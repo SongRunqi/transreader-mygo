@@ -5,11 +5,13 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+
+	"transreader-go/internal/config"
 )
 
 // newTestApp is an app with the state the views need, without a window.
 func newTestApp() *app {
-	a := newApp(loadConfig())
+	a := newApp(config.Load())
 	a.cfg.DisplayMode = "read"
 	return a
 }

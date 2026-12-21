@@ -14,6 +14,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"transreader-go/internal/apperr"
 )
 
 // The skill is embedded so the installed app carries it: no separate download
@@ -147,7 +149,7 @@ func resolveSkillTargets(opts skillInstallOptions) (canonical string, links []sk
 		}
 	}
 	if len(names) == 0 {
-		return "", nil, cliErrorHint("usage", "没有可安装的 skill 目录", "")
+		return "", nil, apperr.WithHint("usage", "没有可安装的 skill 目录", "")
 	}
 	seen := map[string]bool{}
 	for _, name := range names {
@@ -158,7 +160,7 @@ func resolveSkillTargets(opts skillInstallOptions) (canonical string, links []sk
 		seen[name] = true
 		t, ok := byName[name]
 		if !ok {
-			return "", nil, cliErrorHint("usage", "未知的 skill 目标："+name, "可用：auto, all, agents, claude-code, codex, cursor, gemini-cli, opencode, windsurf")
+			return "", nil, apperr.WithHint("usage", "未知的 skill 目标："+name, "可用：auto, all, agents, claude-code, codex, cursor, gemini-cli, opencode, windsurf")
 		}
 		if name == "agents" {
 			canonical = filepath.Join(t.Dir, skillName)
@@ -177,7 +179,7 @@ func resolveSkillTargets(opts skillInstallOptions) (canonical string, links []sk
 		}
 	}
 	if canonical == "" {
-		return "", nil, cliErrorHint("usage", "至少需要一个 agents 目标来放 skill 文件", "")
+		return "", nil, apperr.WithHint("usage", "至少需要一个 agents 目标来放 skill 文件", "")
 	}
 	return canonical, links, nil
 }
@@ -199,18 +201,18 @@ func installSkill(opts skillInstallOptions) (skillInstallResult, error) {
 	existing, _ := readSkillManifest(canonical)
 	if _, statErr := os.Stat(canonical); statErr == nil {
 		if existing == nil && !opts.Force {
-			return result, cliErrorHint("skill_exists", "目录已存在但不是 TransReader 安装的："+canonical,
+			return result, apperr.WithHint("skill_exists", "目录已存在但不是 TransReader 安装的："+canonical,
 				"用 --force 覆盖，或先移走该目录")
 		}
 		if existing != nil && existing.Version != version && !opts.Force {
 			downgrade := opts.AllowDowngrade && compareVersions(existing.Version, version) > 0
 			if !downgrade {
 				if compareVersions(existing.Version, version) > 0 {
-					return result, cliErrorHint("skill_exists",
+					return result, apperr.WithHint("skill_exists",
 						fmt.Sprintf("已安装更新的 skill %s，不会用内置的 %s 覆盖", existing.Version, version),
 						"确实要降级就加 --allow-downgrade")
 				}
-				return result, cliErrorHint("skill_exists",
+				return result, apperr.WithHint("skill_exists",
 					fmt.Sprintf("已安装 %s，自带的是 %s", existing.Version, version),
 					"用 transreader skill install --force 升级")
 			}
@@ -218,19 +220,19 @@ func installSkill(opts skillInstallOptions) (skillInstallResult, error) {
 	}
 	installed := existing != nil && existing.Version == version && !opts.Force
 	if installed && !manifestMatches(canonical, existing) {
-		return result, cliErrorHint("skill_exists", "skill 文件被修改过："+canonical,
+		return result, apperr.WithHint("skill_exists", "skill 文件被修改过："+canonical,
 			"用 --force 覆盖，或先备份改动")
 	}
 	if !installed {
 		if err := writeSkillFiles(canonical, version, "bundled"); err != nil {
-			return result, cliErrorHint("io", "写入 skill 失败："+err.Error(), "")
+			return result, apperr.WithHint("io", "写入 skill 失败："+err.Error(), "")
 		}
 	}
 
 	for _, link := range links {
 		target := filepath.Join(link.Dir, skillName)
 		if err := os.MkdirAll(link.Dir, 0o755); err != nil {
-			return result, cliErrorHint("io", "创建目录失败："+err.Error(), "")
+			return result, apperr.WithHint("io", "创建目录失败："+err.Error(), "")
 		}
 		_, statErr := os.Lstat(target)
 		switch {
@@ -246,22 +248,22 @@ func installSkill(opts skillInstallOptions) (skillInstallResult, error) {
 				continue
 			}
 			if !opts.Force {
-				return result, cliErrorHint("skill_exists", "已有同名 skill："+target,
+				return result, apperr.WithHint("skill_exists", "已有同名 skill："+target,
 					"用 --force 替换")
 			}
 			if err := os.RemoveAll(target); err != nil {
-				return result, cliErrorHint("io", "替换 skill 失败："+err.Error(), "")
+				return result, apperr.WithHint("io", "替换 skill 失败："+err.Error(), "")
 			}
 		case !errors.Is(statErr, os.ErrNotExist):
-			return result, cliErrorHint("io", "检查目录失败："+statErr.Error(), "")
+			return result, apperr.WithHint("io", "检查目录失败："+statErr.Error(), "")
 		}
 		if opts.Copy || runtime.GOOS == "windows" {
 			if err := copySkillDir(canonical, target); err != nil {
-				return result, cliErrorHint("io", "复制 skill 失败："+err.Error(), "")
+				return result, apperr.WithHint("io", "复制 skill 失败："+err.Error(), "")
 			}
 		} else {
 			if err := os.Symlink(canonical, target); err != nil {
-				return result, cliErrorHint("io", "创建链接失败："+err.Error(), "")
+				return result, apperr.WithHint("io", "创建链接失败："+err.Error(), "")
 			}
 			result.Linked = append(result.Linked, target)
 		}
@@ -443,14 +445,14 @@ func uninstallSkill(force bool) ([]string, error) {
 	for _, canonical := range canonicals {
 		manifest, _ := readSkillManifest(canonical)
 		if manifest == nil && !force {
-			return removed, cliErrorHint("usage", "这个目录不是 TransReader 安装的 skill："+canonical,
+			return removed, apperr.WithHint("usage", "这个目录不是 TransReader 安装的 skill："+canonical,
 				"确认要删就加 --force")
 		}
 		if manifest != nil && !force {
 			for rel, want := range manifest.Files {
 				data, err := os.ReadFile(filepath.Join(canonical, filepath.FromSlash(rel)))
 				if err != nil || hashBytes(data) != want {
-					return removed, cliErrorHint("usage", "skill 文件被修改过，未删除："+canonical,
+					return removed, apperr.WithHint("usage", "skill 文件被修改过，未删除："+canonical,
 						"确认要删就加 --force")
 				}
 			}
@@ -470,12 +472,12 @@ func uninstallSkill(force bool) ([]string, error) {
 			}
 		}
 		if err := os.RemoveAll(canonical); err != nil {
-			return removed, cliErrorHint("io", "删除失败："+err.Error(), "")
+			return removed, apperr.WithHint("io", "删除失败："+err.Error(), "")
 		}
 		removed = append(removed, canonical)
 	}
 	if len(removed) == 0 {
-		return nil, cliErrorHint("not_found", "没有安装 transreader-coach skill", "")
+		return nil, apperr.WithHint("not_found", "没有安装 transreader-coach skill", "")
 	}
 	return removed, nil
 }
@@ -487,11 +489,11 @@ func readSkillFile(rel string) (string, error) {
 	}
 	rel = filepath.ToSlash(filepath.Clean(rel))
 	if strings.HasPrefix(rel, "..") {
-		return "", cliErrorHint("usage", "路径不合法", "")
+		return "", apperr.WithHint("usage", "路径不合法", "")
 	}
 	data, err := skillFS.ReadFile(skillSourceRoot + "/" + rel)
 	if err != nil {
-		return "", cliErrorHint("not_found", "skill 里没有这个文件："+rel, "")
+		return "", apperr.WithHint("not_found", "skill 里没有这个文件："+rel, "")
 	}
 	return string(data), nil
 }

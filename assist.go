@@ -63,7 +63,7 @@ func (a *app) writingAssist() {
 	}
 	log.Printf("writing assist: %d chars from %s (chinese=%v whole=%v)", len(text), app.Name, chinese, wholeValue)
 
-	ctx, cancel := context.WithTimeout(context.Background(), a.cfg.timeout())
+	ctx, cancel := context.WithTimeout(context.Background(), a.cfg.Timeout())
 	defer cancel()
 
 	printed := ""
@@ -102,7 +102,7 @@ func (a *app) writingAssist() {
 	}
 
 	var fixed []Sentence
-	err = a.cfg.translateStreamWith(ctx, a.client, text, prompt, func(u StreamUpdate) {
+	err = translateStreamWith(ctx, a.cfg, a.client, text, prompt, func(u StreamUpdate) {
 		switch {
 		case u.Final != nil:
 			fixed = append(fixed, *u.Final)

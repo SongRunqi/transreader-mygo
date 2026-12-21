@@ -10,6 +10,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"transreader-go/internal/config"
 	"transreader-go/modules/desktop"
 )
 
@@ -32,13 +33,13 @@ func TestConfigSaveKeepsEveryKey(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	cfg := loadConfig()
+	cfg := config.Load()
 	cfg.APIKeys["deepseek"] = "sk-new"
 	cfg.MonitorEnabled = true
 	cfg.AppFilterMode = "exclude"
 	cfg.IncludedApps = []string{"Safari", "Google Chrome"}
 	cfg.ExcludedApps = []string{"Notes"}
-	if err := cfg.save(); err != nil {
+	if err := cfg.Save(); err != nil {
 		t.Fatal(err)
 	}
 
@@ -168,22 +169,22 @@ func TestSettingsProviderKeepsKeys(t *testing.T) {
 	a.cfg.APIKeys["kimi"] = "sk-kimi"
 	a.settingsForm = a.formFromConfig()
 
-	a.settingsForm.Provider = providers["kimi"].Name
+	a.settingsForm.Provider = config.Providers["kimi"].Name
 	a.settingsForm.APIKey = a.cfg.APIKeys["kimi"]
 	a.commitSettings()
-	cfg := loadConfig()
+	cfg := config.Load()
 	if cfg.Provider != "kimi" || cfg.APIKeys["kimi"] != "sk-kimi" || cfg.APIKeys["deepseek"] != "sk-deep" {
 		t.Fatalf("provider %q, keys %q", cfg.Provider, cfg.APIKeys)
 	}
 
 	a.settingsForm.Model = "custom-model"
 	a.commitSettings()
-	if got := loadConfig().model(); got != "custom-model" {
+	if got := config.Load().Model(); got != "custom-model" {
 		t.Fatalf("model = %q", got)
 	}
 	a.settingsForm.Model = ""
 	a.commitSettings()
-	if got := loadConfig().model(); got != providers["kimi"].Model {
+	if got := config.Load().Model(); got != config.Providers["kimi"].Model {
 		t.Fatalf("an empty model should fall back to the default, got %q", got)
 	}
 }

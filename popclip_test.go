@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"transreader-go/internal/config"
 )
 
 // TestInstallPopClip copies the bundled extension where PopClip looks for it,
@@ -11,7 +13,7 @@ import (
 func TestInstallPopClip(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
-	a := newApp(loadConfig())
+	a := newApp(config.Load())
 	a.installPopClip()
 
 	target := filepath.Join(home, "Library", "Application Support", "PopClip", "Extensions",

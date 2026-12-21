@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"transreader-go/internal/config"
 )
 
 // TestLiveStreamTiming prints when each event of a streamed translation
@@ -15,12 +17,12 @@ func TestLiveStreamTiming(t *testing.T) {
 	if os.Getenv("TR_LIVE") != "1" {
 		t.Skip("set TR_LIVE=1 to call the provider")
 	}
-	cfg := loadConfig()
+	cfg := config.Load()
 	client, err := newChatClient(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Logf("provider=%s model=%s display=%s", cfg.providerName(), cfg.model(), cfg.DisplayMode)
+	t.Logf("provider=%s model=%s display=%s", cfg.ProviderName(), cfg.Model(), cfg.DisplayMode)
 
 	var raw int
 	start := time.Now()
@@ -29,7 +31,7 @@ func TestLiveStreamTiming(t *testing.T) {
 		// Count raw deltas with a direct call, then translate once.
 		ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 		defer cancel()
-		return cfg.translateStream(ctx, client, "Attention mechanisms have become essential for most NLP tasks.",
+		return translateStream(ctx, cfg, client, "Attention mechanisms have become essential for most NLP tasks.",
 			func(u StreamUpdate) {
 				el := time.Since(start)
 				if u.HasEN && firstPartial == 0 && u.EN != "" {
@@ -51,8 +53,8 @@ func TestLiveStreamTiming(t *testing.T) {
 	cmd := exec.Command("curl", "-s", "-N", "-m", "40",
 		"-X", "POST", "https://api.deepseek.com/v1/chat/completions",
 		"-H", "Content-Type: application/json",
-		"-H", "Authorization: Bearer "+cfg.apiKey(),
-		"-d", `{"model":"`+cfg.model()+`","stream":true,"messages":[{"role":"user","content":"Say hi."}]}`)
+		"-H", "Authorization: Bearer "+cfg.APIKey(),
+		"-d", `{"model":"`+cfg.Model()+`","stream":true,"messages":[{"role":"user","content":"Say hi."}]}`)
 	out, _ := cmd.Output()
 	lines := strings.Split(string(out), "\n")
 	felds := 0

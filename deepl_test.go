@@ -11,6 +11,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"transreader-go/internal/config"
 )
 
 // fakeDeepL is a DeepL API whose keys answer as the test sets: a quota a
@@ -80,7 +82,7 @@ func (f *fakeDeepL) serve(w http.ResponseWriter, r *http.Request) {
 
 func testClient(t *testing.T) *chatClient {
 	t.Helper()
-	client, err := newChatClient(&Config{})
+	client, err := newChatClient(&config.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -236,14 +238,14 @@ func TestTranslateDeepLThenAnalyse(t *testing.T) {
 		b, _ := json.Marshal(answer)
 		fmt.Fprintf(w, "data: {\"choices\":[{\"delta\":{\"content\":%s}}]}\n\ndata: [DONE]\n\n", b)
 	})
-	cfg.Engine = engineDeepL
+	cfg.Engine = config.EngineDeepL
 	cfg.DeepLKeys = []string{"a:fx"}
 	client, err := newChatClient(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var updates []StreamUpdate
-	err = cfg.translate(context.Background(), client, "Cats sleep. Dogs run.", func(u StreamUpdate) { updates = append(updates, u) })
+	err = translate(context.Background(), cfg, client, "Cats sleep. Dogs run.", func(u StreamUpdate) { updates = append(updates, u) })
 	if err != nil {
 		t.Fatalf("translate: %v", err)
 	}
@@ -284,7 +286,7 @@ func TestTranslateDeepLKeepsTheTranslationWhenAnalysisFails(t *testing.T) {
 		w.WriteHeader(http.StatusUnauthorized)
 		fmt.Fprint(w, `{"error":{"message":"bad key"}}`)
 	})
-	cfg.Engine = engineDeepL
+	cfg.Engine = config.EngineDeepL
 	cfg.DeepLKeys = []string{"a:fx"}
 	client, _ := newChatClient(cfg)
 	sentences, err := translateText(context.Background(), cfg, client, "Cats sleep.")
@@ -298,7 +300,7 @@ func TestTranslateDeepLKeepsTheTranslationWhenAnalysisFails(t *testing.T) {
 // translation is all there is, and no error.
 func TestTranslateDeepLWithoutAModel(t *testing.T) {
 	newFakeDeepL(t, map[string]int64{"a:fx": 1000})
-	cfg := &Config{Engine: engineDeepL, DeepLKeys: []string{"a:fx"}, APIKeys: map[string]string{}}
+	cfg := &config.Config{Engine: config.EngineDeepL, DeepLKeys: []string{"a:fx"}, APIKeys: map[string]string{}}
 	sentences, err := translateText(context.Background(), cfg, testClient(t), "Cats sleep. Dogs run.")
 	if err != nil || len(sentences) != 2 || sentences[1].ZH != "译：Dogs run." {
 		t.Fatalf("got %v %+v", err, sentences)

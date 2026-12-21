@@ -12,14 +12,6 @@ import (
 // This file and platform_other.go hold what differs between macOS and
 // Windows in the app's own code; the rest is shared.
 
-// shortcutMods are the modifiers the default shortcuts use: the Windows key's
-// combinations belong to the system, and Ctrl+Alt alone is AltGr on many
-// keyboards, which types characters such as € and @.
-const shortcutMods = "ctrl+shift+alt"
-
-// oldShortcutMods are the modifiers earlier versions' defaults used.
-const oldShortcutMods = "ctrl+alt"
-
 // shortcutSymbols maps the config's modifier names to the names Windows
 // writes, joined by "+", as "Ctrl+Alt+T". The config's cmd is the Windows key.
 var shortcutSymbols = map[string]string{

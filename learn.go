@@ -7,6 +7,8 @@ import (
 	"math"
 	"strings"
 	"time"
+
+	"transreader-go/internal/apperr"
 )
 
 // studyBundle is what a coaching turn writes back: the diagnosis, the lesson
@@ -90,72 +92,72 @@ func (h *history) validateStudy(b studyBundle) error {
 	switch b.Kind {
 	case "", "diagnosis", "lesson", "quiz", "review":
 	default:
-		return cliErrorHint("usage", "kind 只能是 diagnosis/lesson/quiz/review", "")
+		return apperr.WithHint("usage", "kind 只能是 diagnosis/lesson/quiz/review", "")
 	}
 	if len(b.WeakPoints) == 0 && b.Lesson == nil && len(b.Quizzes) == 0 {
-		return cliErrorHint("usage", "没有要保存的内容：weakPoints、lesson、quizzes 至少有一项", "")
+		return apperr.WithHint("usage", "没有要保存的内容：weakPoints、lesson、quizzes 至少有一项", "")
 	}
 	if len(b.Quizzes) > 20 {
-		return cliErrorHint("usage", "一次最多保存 20 道题", "")
+		return apperr.WithHint("usage", "一次最多保存 20 道题", "")
 	}
 	for i, w := range b.WeakPoints {
 		if _, ok := tagForName(w.Tag); !ok {
-			return cliErrorHint("usage", fmt.Sprintf("weakPoints[%d].tag 不在词表里：%s", i, w.Tag),
+			return apperr.WithHint("usage", fmt.Sprintf("weakPoints[%d].tag 不在词表里：%s", i, w.Tag),
 				"可用标签见 references/grammar-taxonomy.md")
 		}
 		if w.Severity != 0 && (w.Severity < 1 || w.Severity > 5) {
-			return cliErrorHint("usage", fmt.Sprintf("weakPoints[%d].severity 必须是 1–5", i), "")
+			return apperr.WithHint("usage", fmt.Sprintf("weakPoints[%d].severity 必须是 1–5", i), "")
 		}
 		if w.Confidence < 0 || w.Confidence > 1 {
-			return cliErrorHint("usage", fmt.Sprintf("weakPoints[%d].confidence 必须是 0–1", i), "")
+			return apperr.WithHint("usage", fmt.Sprintf("weakPoints[%d].confidence 必须是 0–1", i), "")
 		}
 		if len(w.Evidence) > 0 && !json.Valid(w.Evidence) {
-			return cliErrorHint("usage", fmt.Sprintf("weakPoints[%d].evidence 不是合法 JSON", i), "")
+			return apperr.WithHint("usage", fmt.Sprintf("weakPoints[%d].evidence 不是合法 JSON", i), "")
 		}
 	}
 	if b.Lesson != nil {
 		if _, ok := tagForName(b.Lesson.Tag); !ok {
-			return cliErrorHint("usage", "lesson.tag 不在词表里："+b.Lesson.Tag, "")
+			return apperr.WithHint("usage", "lesson.tag 不在词表里："+b.Lesson.Tag, "")
 		}
 		if strings.TrimSpace(b.Lesson.Title) == "" || strings.TrimSpace(b.Lesson.Body) == "" {
-			return cliErrorHint("usage", "lesson 需要 title 和 body", "")
+			return apperr.WithHint("usage", "lesson 需要 title 和 body", "")
 		}
 		for _, id := range b.Lesson.ExampleIDs {
 			if !h.translationExists(id) {
-				return cliErrorHint("usage", fmt.Sprintf("lesson.exampleIds 里的 %d 不存在", id), "")
+				return apperr.WithHint("usage", fmt.Sprintf("lesson.exampleIds 里的 %d 不存在", id), "")
 			}
 		}
 	}
 	for i, q := range b.Quizzes {
 		if _, ok := tagForName(q.Tag); !ok {
-			return cliErrorHint("usage", fmt.Sprintf("quizzes[%d].tag 不在词表里：%s", i, q.Tag), "")
+			return apperr.WithHint("usage", fmt.Sprintf("quizzes[%d].tag 不在词表里：%s", i, q.Tag), "")
 		}
 		switch q.Type {
 		case "choice", "fill", "correct", "translate":
 		case "":
-			return cliErrorHint("usage", fmt.Sprintf("quizzes[%d].type 不能为空", i), "")
+			return apperr.WithHint("usage", fmt.Sprintf("quizzes[%d].type 不能为空", i), "")
 		default:
-			return cliErrorHint("usage", fmt.Sprintf("quizzes[%d].type 只能是 choice/fill/correct/translate", i), "")
+			return apperr.WithHint("usage", fmt.Sprintf("quizzes[%d].type 只能是 choice/fill/correct/translate", i), "")
 		}
 		if strings.TrimSpace(q.Prompt) == "" || strings.TrimSpace(q.Answer) == "" {
-			return cliErrorHint("usage", fmt.Sprintf("quizzes[%d] 需要 prompt 和 answer", i), "")
+			return apperr.WithHint("usage", fmt.Sprintf("quizzes[%d] 需要 prompt 和 answer", i), "")
 		}
 		if q.Difficulty == 0 {
 			q.Difficulty = 2
 		}
 		if q.Difficulty < 1 || q.Difficulty > 5 {
-			return cliErrorHint("usage", fmt.Sprintf("quizzes[%d].difficulty 必须是 1–5", i), "")
+			return apperr.WithHint("usage", fmt.Sprintf("quizzes[%d].difficulty 必须是 1–5", i), "")
 		}
 		if q.Type == "choice" {
 			if len(q.Options) < 2 {
-				return cliErrorHint("usage", fmt.Sprintf("quizzes[%d] 是选择题，至少需要两个选项", i), "")
+				return apperr.WithHint("usage", fmt.Sprintf("quizzes[%d] 是选择题，至少需要两个选项", i), "")
 			}
 			if !choiceAnswerMatchesOptions(q.Answer, q.Options) {
-				return cliErrorHint("usage", fmt.Sprintf("quizzes[%d].answer 必须是选项之一或其字母", i), "")
+				return apperr.WithHint("usage", fmt.Sprintf("quizzes[%d].answer 必须是选项之一或其字母", i), "")
 			}
 		}
 		if q.SourceSentenceID > 0 && !h.translationExists(q.SourceSentenceID) {
-			return cliErrorHint("usage", fmt.Sprintf("quizzes[%d].sourceSentenceId 不存在：%d", i, q.SourceSentenceID), "")
+			return apperr.WithHint("usage", fmt.Sprintf("quizzes[%d].sourceSentenceId 不存在：%d", i, q.SourceSentenceID), "")
 		}
 	}
 	return nil

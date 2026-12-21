@@ -13,6 +13,7 @@ import (
 	"github.com/egoist/mygo/plugins/updater"
 	"github.com/egoist/mygo/ui"
 
+	"transreader-go/internal/config"
 	"transreader-go/modules/desktop"
 )
 
@@ -127,7 +128,7 @@ type settingsSection struct {
 
 func (a *app) settingsSections() []settingsSection {
 	shortcutWords := []string{"快捷键"}
-	for _, sc := range shortcutSettings {
+	for _, sc := range config.ShortcutSettings {
 		shortcutWords = append(shortcutWords, sc.Label)
 	}
 	list := []settingsSection{
@@ -160,7 +161,7 @@ func (a *app) showSettings() {
 	a.stopRecording()
 	a.settingsForm = a.formFromConfig()
 	a.tab = tabSettings
-	if a.cfg.useDeepL() {
+	if a.cfg.UseDeepL() {
 		go a.refreshDeepLUsage(time.Minute)
 	}
 	a.focusWindow()
@@ -168,16 +169,16 @@ func (a *app) showSettings() {
 }
 
 func (a *app) formFromConfig() settingsState {
-	keys := make([]string, 0, len(providers))
-	for _, id := range providerOrder {
-		keys = append(keys, providers[id].Name)
+	keys := make([]string, 0, len(config.Providers))
+	for _, id := range config.ProviderOrder {
+		keys = append(keys, config.Providers[id].Name)
 	}
 	format := 0
-	if a.cfg.apiFormat() == formatAnthropic {
+	if a.cfg.APIFormat() == config.FormatAnthropic {
 		format = 1
 	}
 	engine := 0
-	if a.cfg.useDeepL() {
+	if a.cfg.UseDeepL() {
 		engine = 1
 	}
 	display := 0
@@ -185,19 +186,19 @@ func (a *app) formFromConfig() settingsState {
 		display = 1
 	}
 	appMode := 0
-	if a.cfg.appsExcluded() {
+	if a.cfg.AppsExcluded() {
 		appMode = 1
 	}
 	selectAction := 0
-	if !a.cfg.selectionBarEnabled() {
+	if !a.cfg.SelectionBarEnabled() {
 		selectAction = 1
 	}
-	shortcuts := make([]shortcutSetting, 0, len(shortcutSettings))
-	for _, sc := range shortcutSettings {
+	shortcuts := make([]shortcutSetting, 0, len(config.ShortcutSettings))
+	for _, sc := range config.ShortcutSettings {
 		shortcuts = append(shortcuts, shortcutSetting{
 			Action: sc.Action,
 			Label:  sc.Label,
-			Accel:  a.cfg.shortcut(sc.Action),
+			Accel:  a.cfg.Shortcut(sc.Action),
 		})
 	}
 	portText := ""
@@ -206,12 +207,12 @@ func (a *app) formFromConfig() settingsState {
 	}
 	return settingsState{
 		Section:       "provider",
-		Provider:      a.cfg.provider().Name,
+		Provider:      a.cfg.ProviderInfo().Name,
 		Providers:     keys,
-		APIKey:        a.cfg.apiKey(),
-		Model:         a.cfg.CustomModels[a.cfg.providerName()],
+		APIKey:        a.cfg.APIKey(),
+		Model:         a.cfg.CustomModels[a.cfg.ProviderName()],
 		Format:        format,
-		BaseURL:       a.cfg.BaseURLs[a.cfg.providerName()],
+		BaseURL:       a.cfg.BaseURLs[a.cfg.ProviderName()],
 		Engine:        engine,
 		DeepLKeys:     append([]string(nil), a.cfg.DeepLKeys...),
 		DisplayMode:   display,
@@ -414,7 +415,7 @@ func (s *setCtx) providerPage() {
 				form.Model = a.cfg.CustomModels[id]
 				form.BaseURL = a.cfg.BaseURLs[id]
 				form.Format = 0
-				if a.cfg.formatFor(id) == formatAnthropic {
+				if a.cfg.FormatFor(id) == config.FormatAnthropic {
 					form.Format = 1
 				}
 				form.ShowKey = false
@@ -428,11 +429,11 @@ func (s *setCtx) providerPage() {
 				a.commitSettings()
 			}
 		})
-		format := formatOpenAI
+		format := config.FormatOpenAI
 		if form.Format == 1 {
-			format = formatAnthropic
+			format = config.FormatAnthropic
 		}
-		def := defaultBaseURL(id, format)
+		def := config.DefaultBaseURL(id, format)
 		desc, placeholder := "留空就用服务商的默认地址。", def
 		if def == "" {
 			desc, placeholder = "这家服务商没有内置这种格式的地址，需要自己填。", "https://…"
@@ -466,7 +467,7 @@ func (s *setCtx) providerPage() {
 				form.ShowKey = !form.ShowKey
 			}
 		})
-		model := providers[id].Model
+		model := config.Providers[id].Model
 		modelDesc, modelHint := "留空就用服务商推荐的模型。", "默认 "+model
 		if model == "" {
 			modelDesc, modelHint = "这家服务商需要填模型名。", "模型名"
@@ -533,13 +534,13 @@ func (a *app) testConnection() {
 	}
 	a.settingsTest = connTest{busy: true}
 	cfg := *a.cfg
-	id := cfg.providerName()
-	cfg.APIKeys = map[string]string{id: a.cfg.apiKey()}
+	id := cfg.ProviderName()
+	cfg.APIKeys = map[string]string{id: a.cfg.APIKey()}
 	cfg.CustomModels = map[string]string{}
 	if m, ok := a.cfg.CustomModels[id]; ok {
 		cfg.CustomModels[id] = m
 	}
-	cfg.APIFormats = map[string]string{id: a.cfg.apiFormat()}
+	cfg.APIFormats = map[string]string{id: a.cfg.APIFormat()}
 	cfg.BaseURLs = map[string]string{id: a.cfg.BaseURLs[id]}
 	a.mu.Unlock()
 	a.refresh()
@@ -553,14 +554,14 @@ func (a *app) testConnection() {
 	}()
 }
 
-func runConnectionTest(cfg *Config) connTest {
-	if strings.TrimSpace(cfg.apiKey()) == "" {
+func runConnectionTest(cfg *config.Config) connTest {
+	if strings.TrimSpace(cfg.APIKey()) == "" {
 		return connTest{done: true, msg: "还没填 API Key"}
 	}
-	if strings.TrimSpace(cfg.baseURL()) == "" {
+	if strings.TrimSpace(cfg.BaseURL()) == "" {
 		return connTest{done: true, msg: "还没填接口地址"}
 	}
-	if cfg.model() == "" {
+	if cfg.Model() == "" {
 		return connTest{done: true, msg: "还没填模型"}
 	}
 	client, err := newChatClient(cfg)
@@ -585,7 +586,7 @@ func runConnectionTest(cfg *Config) connTest {
 }
 
 func providerID(name string) string {
-	for id, p := range providers {
+	for id, p := range config.Providers {
 		if p.Name == name {
 			return id
 		}
@@ -1117,27 +1118,27 @@ func (s *setCtx) aboutPage() {
 // applySettings writes the form back into the config, and redoes what
 // depends on the parts that changed.
 func (a *app) applySettings(form settingsState) {
-	oldProxy, _ := a.cfg.proxyURL()
-	oldProvider, oldKey, oldModel := a.cfg.providerName(), a.cfg.apiKey(), a.cfg.model()
+	oldProxy, _ := a.cfg.ProxyURL()
+	oldProvider, oldKey, oldModel := a.cfg.ProviderName(), a.cfg.APIKey(), a.cfg.Model()
 	oldShortcuts := map[string]string{}
-	for _, sc := range shortcutSettings {
-		oldShortcuts[sc.Action] = a.cfg.shortcut(sc.Action)
+	for _, sc := range config.ShortcutSettings {
+		oldShortcuts[sc.Action] = a.cfg.Shortcut(sc.Action)
 	}
 
 	oldDeepL := strings.Join(a.cfg.DeepLKeys, "\n")
 	a.cfg.Provider = providerID(form.Provider)
-	id := a.cfg.providerName()
+	id := a.cfg.ProviderName()
 	a.cfg.APIKeys[id] = strings.TrimSpace(form.APIKey)
 	if m := strings.TrimSpace(form.Model); m != "" {
 		a.cfg.CustomModels[id] = m
 	} else {
 		delete(a.cfg.CustomModels, id)
 	}
-	format := formatOpenAI
+	format := config.FormatOpenAI
 	if form.Format == 1 {
-		format = formatAnthropic
+		format = config.FormatAnthropic
 	}
-	if format == providers[id].Format {
+	if format == config.Providers[id].Format {
 		delete(a.cfg.APIFormats, id)
 	} else {
 		a.cfg.APIFormats[id] = format
@@ -1148,11 +1149,11 @@ func (a *app) applySettings(form settingsState) {
 		delete(a.cfg.BaseURLs, id)
 	}
 	if form.Engine == 1 {
-		a.cfg.Engine = engineDeepL
+		a.cfg.Engine = config.EngineDeepL
 	} else {
-		a.cfg.Engine = engineAI
+		a.cfg.Engine = config.EngineAI
 	}
-	a.cfg.DeepLKeys = cleanKeys(form.DeepLKeys)
+	a.cfg.DeepLKeys = config.CleanKeys(form.DeepLKeys)
 	if form.DisplayMode == 1 {
 		a.cfg.DisplayMode = "analyze"
 	} else {
@@ -1195,20 +1196,20 @@ func (a *app) applySettings(form settingsState) {
 			continue
 		}
 		accel := strings.TrimSpace(sc.Accel)
-		if accel == "" || strings.EqualFold(accel, defaultShortcuts[sc.Action]) {
+		if accel == "" || strings.EqualFold(accel, config.DefaultShortcuts[sc.Action]) {
 			delete(a.cfg.Shortcuts, sc.Action)
 		} else {
 			a.cfg.Shortcuts[sc.Action] = accel
 		}
 	}
 
-	if err := a.cfg.save(); err != nil {
+	if err := a.cfg.Save(); err != nil {
 		go a.setStatus("保存失败：" + err.Error())
 		return
 	}
 	shortcutsChanged := false
-	for _, sc := range shortcutSettings {
-		if a.cfg.shortcut(sc.Action) != oldShortcuts[sc.Action] {
+	for _, sc := range config.ShortcutSettings {
+		if a.cfg.Shortcut(sc.Action) != oldShortcuts[sc.Action] {
 			shortcutsChanged = true
 		}
 	}
@@ -1220,14 +1221,14 @@ func (a *app) applySettings(form settingsState) {
 		}
 	}
 	// The proxy and the provider may have changed: rebuild the client.
-	newProxy, _ := a.cfg.proxyURL()
-	if newProxy != oldProxy || a.cfg.providerName() != oldProvider ||
-		a.cfg.apiKey() != oldKey || a.cfg.model() != oldModel || a.client == nil {
+	newProxy, _ := a.cfg.ProxyURL()
+	if newProxy != oldProxy || a.cfg.ProviderName() != oldProvider ||
+		a.cfg.APIKey() != oldKey || a.cfg.Model() != oldModel || a.client == nil {
 		if client, err := newChatClient(a.cfg); err == nil {
 			a.client = client
 		}
 	}
-	if a.cfg.useDeepL() && strings.Join(a.cfg.DeepLKeys, "\n") != oldDeepL {
+	if a.cfg.UseDeepL() && strings.Join(a.cfg.DeepLKeys, "\n") != oldDeepL {
 		go a.refreshDeepLUsage(time.Minute)
 	}
 	go a.applyMonitorState()

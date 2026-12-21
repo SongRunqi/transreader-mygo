@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"transreader-go/internal/apperr"
 )
 
 type testEnvelope struct {
@@ -16,7 +18,7 @@ type testEnvelope struct {
 	OK       bool            `json:"ok"`
 	Command  string          `json:"command"`
 	Data     json.RawMessage `json:"data"`
-	Error    *cliError       `json:"error"`
+	Error    *apperr.Error   `json:"error"`
 	Warnings []string        `json:"warnings"`
 }
 
@@ -50,7 +52,7 @@ func tempHistory(t *testing.T) *history {
 
 func TestCLIErrorEnvelopeMapsExitCode(t *testing.T) {
 	c, out, _ := testCLI(t)
-	code := c.respond("translate", nil, nil, cliErrorHint("no_api_key", "没有 Key", "去设置"))
+	code := c.respond("translate", nil, nil, apperr.WithHint("no_api_key", "没有 Key", "去设置"))
 	if code != 3 {
 		t.Fatalf("exit code = %d, want 3", code)
 	}

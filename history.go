@@ -9,6 +9,8 @@ import (
 	"time"
 
 	_ "modernc.org/sqlite"
+
+	"transreader-go/internal/config"
 )
 
 // history is the history the Reading and Stats tabs show, in the same SQLite
@@ -63,7 +65,7 @@ type nameCount struct {
 
 // openHistory opens the database, creating its tables when it is new.
 func openHistory() (*history, error) {
-	path := filepath.Join(configDir(), "translations.db")
+	path := filepath.Join(config.Dir(), "translations.db")
 	db, err := sql.Open("sqlite", path)
 	if err != nil {
 		return nil, err

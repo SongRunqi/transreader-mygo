@@ -9,6 +9,8 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+
+	"transreader-go/internal/config"
 )
 
 // wordExample is one example sentence of a word.
@@ -45,14 +47,14 @@ type wordResult struct {
 
 // lookupWord asks Youdao's dictionary first, and the model when that has
 // nothing, as the Python version did.
-func lookupWord(ctx context.Context, cfg *Config, client *chatClient, word string) wordResult {
+func lookupWord(ctx context.Context, cfg *config.Config, client *chatClient, word string) wordResult {
 	if result, ok := youdaoLookup(ctx, cfg, word); ok {
 		return result
 	}
 	return aiLookup(ctx, cfg, client, word)
 }
 
-func youdaoLookup(ctx context.Context, cfg *Config, word string) (wordResult, bool) {
+func youdaoLookup(ctx context.Context, cfg *config.Config, word string) (wordResult, bool) {
 	client, err := newChatClient(cfg)
 	if err != nil {
 		return wordResult{}, false
@@ -269,9 +271,9 @@ func zhForPos(pos string, zhByPos map[string]string) string {
 }
 
 // aiLookup asks the model for the meanings, when the dictionary has none.
-func aiLookup(ctx context.Context, cfg *Config, client *chatClient, word string) wordResult {
+func aiLookup(ctx context.Context, cfg *config.Config, client *chatClient, word string) wordResult {
 	result := wordResult{Word: word, Source: "ai"}
-	if cfg.apiKey() == "" || client == nil {
+	if cfg.APIKey() == "" || client == nil {
 		result.Error = "未配置 API Key，无法查词"
 		return result
 	}

@@ -5,6 +5,8 @@ import (
 	"os"
 	"strings"
 	"testing"
+
+	"transreader-go/internal/config"
 )
 
 func TestExtractObjectsPartial(t *testing.T) {
@@ -81,8 +83,8 @@ func TestLiveTranslation(t *testing.T) {
 	if os.Getenv("TR_LIVE") != "1" {
 		t.Skip("set TR_LIVE=1 to call the provider")
 	}
-	cfg := loadConfig()
-	if cfg.apiKey() == "" {
+	cfg := config.Load()
+	if cfg.APIKey() == "" {
 		t.Fatal("no API key configured")
 	}
 	client, err := newChatClient(cfg)
@@ -91,7 +93,7 @@ func TestLiveTranslation(t *testing.T) {
 	}
 	var complete, partial int
 	var last Sentence
-	err = cfg.translateStream(context.Background(), client,
+	err = translateStream(context.Background(), cfg, client,
 		"Attention mechanisms have become essential for most NLP tasks.", func(u StreamUpdate) {
 			if u.Final != nil {
 				complete++

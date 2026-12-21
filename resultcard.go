@@ -974,7 +974,7 @@ func (a *app) setCardGrammarHidden(hidden bool) {
 	a.cfg.CardGrammarHidden = hidden
 	a.mu.Unlock()
 	go func() {
-		if err := a.cfg.save(); err != nil {
+		if err := a.cfg.Save(); err != nil {
 			log.Printf("card: save config: %v", err)
 		}
 	}()

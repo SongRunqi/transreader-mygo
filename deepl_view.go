@@ -10,7 +10,7 @@ import (
 // translates: what the keys have left, kept current after each
 // translation. Clicking it reads the usage from DeepL again.
 func (a *app) deeplUsageChip(c *ui.Context, pal palette) {
-	if !a.cfg.useDeepL() || len(a.cfg.DeepLKeys) == 0 {
+	if !a.cfg.UseDeepL() || len(a.cfg.DeepLKeys) == 0 {
 		return
 	}
 	views := deeplKeys.views(a.cfg.DeepLKeys)

@@ -9,6 +9,8 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+
+	"transreader-go/internal/config"
 )
 
 // cardSentence is a finished sentence with its grammar, as a translation
@@ -256,7 +258,7 @@ func TestResultCardShowsWord(t *testing.T) {
 // leaving the main window alone, and that the bar goes.
 func TestBarOpensResultCard(t *testing.T) {
 	t.Setenv("TR_CONFIG_DIR", t.TempDir())
-	a := newApp(loadConfig())
+	a := newApp(config.Load())
 	a.offerSelection(barSelection{Text: "presence", App: "Safari", PID: 7})
 	sel := *a.currentBar()
 	tt := ui.NewTester(a.floatBarView, barWidth(sel), barHeight)

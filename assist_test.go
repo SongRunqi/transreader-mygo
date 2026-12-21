@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"transreader-go/internal/config"
 	"transreader-go/modules/desktop"
 )
 
@@ -16,7 +17,7 @@ func TestWritingAssistCorrectsEnglish(t *testing.T) {
 	if os.Getenv("TR_DESKTOP") != "1" {
 		t.Skip("set TR_DESKTOP=1 to drive TextEdit")
 	}
-	cfg := loadConfig()
+	cfg := config.Load()
 	cfg.DisplayMode = "read"
 	run := func(script string) {
 		cmd := exec.Command("osascript", "-e", script)

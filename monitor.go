@@ -282,7 +282,7 @@ func (m *monitor) handle(g selectionGesture) {
 	}
 	if !m.monitored(app) {
 		reason := "前台应用不在监控列表"
-		if cfg.appsExcluded() {
+		if cfg.AppsExcluded() {
 			reason = "前台应用在排除列表"
 		}
 		m.note(app.Name, "", reason)
@@ -388,7 +388,7 @@ func (m *monitor) currentURL(app desktop.App) string {
 // as it is.
 func (m *monitor) monitored(app desktop.App) bool {
 	cfg := m.app.cfg
-	if cfg.appsExcluded() {
+	if cfg.AppsExcluded() {
 		return !matchesApp(app, cfg.ExcludedApps)
 	}
 	if len(cfg.IncludedApps) == 0 {
@@ -436,7 +436,7 @@ func (a *app) applyMonitorState() {
 // toggleMonitor flips monitoring, as the menu item does.
 func (a *app) toggleMonitor() {
 	a.cfg.MonitorEnabled = !a.cfg.MonitorEnabled
-	_ = a.cfg.save()
+	_ = a.cfg.Save()
 	a.applyMonitorState()
 	if a.cfg.MonitorEnabled {
 		a.announce("划词监控已开启")

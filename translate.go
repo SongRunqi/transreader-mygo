@@ -5,6 +5,9 @@ import (
 	"encoding/json"
 	"regexp"
 	"strings"
+
+	"transreader-go/internal/apperr"
+	"transreader-go/internal/config"
 )
 
 // Chunk is one piece of a sentence's grammar tree. A leaf has EN and ZH; a
@@ -40,9 +43,9 @@ type Sentence struct {
 	Explanations []Explanation `json:"explanations,omitempty"`
 }
 
-// systemPrompt picks the prompt for the display mode, letting a custom prompt
+// systemPromptFor picks the prompt for the display mode, letting a custom prompt
 // from the config override both.
-func (c *Config) systemPrompt() string {
+func systemPromptFor(c *config.Config) string {
 	if c.SystemPrompt != nil && strings.TrimSpace(*c.SystemPrompt) != "" {
 		return *c.SystemPrompt
 	}
@@ -86,16 +89,16 @@ type StreamUpdate struct {
 }
 
 // translateStream translates text, reporting every step as it arrives.
-func (c *Config) translateStream(ctx context.Context, client *chatClient, text string, onUpdate func(StreamUpdate)) error {
-	return c.translateStreamWith(ctx, client, text, c.systemPrompt(), onUpdate)
+func translateStream(ctx context.Context, c *config.Config, client *chatClient, text string, onUpdate func(StreamUpdate)) error {
+	return translateStreamWith(ctx, c, client, text, systemPromptFor(c), onUpdate)
 }
 
 // translateStreamWith is translateStream with a prompt of its own, which the
 // writing assist uses: it replaces what the user is editing instead of adding
 // to the reading list.
-func (c *Config) translateStreamWith(ctx context.Context, client *chatClient, text, systemPrompt string, onUpdate func(StreamUpdate)) error {
+func translateStreamWith(ctx context.Context, c *config.Config, client *chatClient, text, systemPrompt string, onUpdate func(StreamUpdate)) error {
 	p := &streamParser{
-		analysisFirst: c.DisplayMode == "analyze" && systemPrompt == c.systemPrompt(),
+		analysisFirst: c.DisplayMode == "analyze" && systemPrompt == systemPromptFor(c),
 		sources:       splitSourceSentences(text),
 	}
 	return client.stream(ctx, c, systemPrompt, text, 0.3, func(piece string) {
@@ -364,9 +367,9 @@ func unmarshalSentence(raw string, s *Sentence) error {
 // stream parser finishes. With DeepL, an *analysisError comes back with the
 // translated sentences when only the grammar analysis failed. It is what the CLI uses: the GUI shows the same
 // updates as they arrive.
-func translateText(ctx context.Context, cfg *Config, client *chatClient, text string) ([]Sentence, error) {
+func translateText(ctx context.Context, cfg *config.Config, client *chatClient, text string) ([]Sentence, error) {
 	var sentences []Sentence
-	err := cfg.translate(ctx, client, text, func(u StreamUpdate) {
+	err := translate(ctx, cfg, client, text, func(u StreamUpdate) {
 		switch {
 		case u.Final == nil:
 		case u.Revise && u.Idx < len(sentences):
@@ -380,7 +383,7 @@ func translateText(ctx context.Context, cfg *Config, client *chatClient, text st
 		return sentences, err
 	}
 	if len(sentences) == 0 {
-		return nil, cliErrorf("bad_model_output", "模型没有返回可解析的句子")
+		return nil, apperr.New("bad_model_output", "模型没有返回可解析的句子")
 	}
 	return sentences, nil
 }

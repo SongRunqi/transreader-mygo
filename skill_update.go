@@ -6,6 +6,9 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"transreader-go/internal/apperr"
+	"transreader-go/internal/config"
 )
 
 type skillCheckResult struct {
@@ -81,7 +84,7 @@ func checkSkillUpdate(ctx context.Context, allowUnsigned bool) (skillCheckResult
 		state.Channel = "stable"
 	}
 	if err := saveSkillState(state); err != nil {
-		return out, cliErrorHint("io", "写入 skill 状态失败："+err.Error(), "")
+		return out, apperr.WithHint("io", "写入 skill 状态失败："+err.Error(), "")
 	}
 	return out, nil
 }
@@ -103,7 +106,7 @@ func applySkillUpdate(ctx context.Context, opts skillUpdateOptions) (skillUpdate
 		_ = saveSkillState(state)
 	}
 	if state.PinnedVersion != "" && state.PinnedVersion != m.Version && !opts.Force {
-		return out, cliErrorHint("skill_pinned",
+		return out, apperr.WithHint("skill_pinned",
 			fmt.Sprintf("skill 固定在 %s，最新是 %s", state.PinnedVersion, m.Version),
 			"transreader skill unpin 后再更新，或加 --force")
 	}
@@ -123,7 +126,7 @@ func applySkillUpdate(ctx context.Context, opts skillUpdateOptions) (skillUpdate
 			return out, nil
 		}
 		if compareVersions(installed.Version, m.Version) > 0 && !opts.Force {
-			return out, cliErrorHint("skill_exists",
+			return out, apperr.WithHint("skill_exists",
 				fmt.Sprintf("已安装更新的 skill %s，远端是 %s", installed.Version, m.Version),
 				"确实要降级就加 --force")
 		}
@@ -133,9 +136,9 @@ func applySkillUpdate(ctx context.Context, opts skillUpdateOptions) (skillUpdate
 	if err != nil {
 		return out, err
 	}
-	tree, err := os.MkdirTemp(configDir(), "skill-extract-")
+	tree, err := os.MkdirTemp(config.Dir(), "skill-extract-")
 	if err != nil {
-		return out, cliErrorHint("io", "创建临时目录失败："+err.Error(), "")
+		return out, apperr.WithHint("io", "创建临时目录失败："+err.Error(), "")
 	}
 	defer os.RemoveAll(tree)
 	if err := extractSkillArchive(data, tree); err != nil {
@@ -146,7 +149,7 @@ func applySkillUpdate(ctx context.Context, opts skillUpdateOptions) (skillUpdate
 	}
 	from, backup, err := installSkillRelease(m, tree, time.Now())
 	if err != nil {
-		return out, cliErrorHint("io", "安装 skill 失败："+err.Error(), "")
+		return out, apperr.WithHint("io", "安装 skill 失败："+err.Error(), "")
 	}
 	out.Updated = true
 	out.FromVersion = from
@@ -169,12 +172,12 @@ func applySkillUpdate(ctx context.Context, opts skillUpdateOptions) (skillUpdate
 func pinSkill(version string) (skillState, error) {
 	version = trimVersion(version)
 	if compareVersions(version, "0") <= 0 {
-		return skillState{}, cliErrorHint("usage", "版本号不合法："+version, "例如 transreader skill pin 1.4.0")
+		return skillState{}, apperr.WithHint("usage", "版本号不合法："+version, "例如 transreader skill pin 1.4.0")
 	}
 	state := loadSkillState()
 	state.PinnedVersion = version
 	if err := saveSkillState(state); err != nil {
-		return state, cliErrorHint("io", "保存失败："+err.Error(), "")
+		return state, apperr.WithHint("io", "保存失败："+err.Error(), "")
 	}
 	return state, nil
 }
@@ -183,7 +186,7 @@ func unpinSkill() (skillState, error) {
 	state := loadSkillState()
 	state.PinnedVersion = ""
 	if err := saveSkillState(state); err != nil {
-		return state, cliErrorHint("io", "保存失败："+err.Error(), "")
+		return state, apperr.WithHint("io", "保存失败："+err.Error(), "")
 	}
 	return state, nil
 }

@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"transreader-go/internal/apperr"
 )
 
 var learnCommands = map[string]commandFunc{
@@ -23,12 +25,12 @@ var learnCommands = map[string]commandFunc{
 
 func cmdLearn(c *cliContext, args []string) (any, []string, error) {
 	if len(args) == 0 {
-		return nil, nil, cliErrorHint("usage", "缺少子命令",
+		return nil, nil, apperr.WithHint("usage", "缺少子命令",
 			"可用：save, due, answer, weak, list, export, delete")
 	}
 	fn, ok := learnCommands[args[0]]
 	if !ok {
-		return nil, nil, cliErrorHint("usage", "未知子命令："+args[0],
+		return nil, nil, apperr.WithHint("usage", "未知子命令："+args[0],
 			"可用：save, due, answer, weak, list, export, delete")
 	}
 	return fn(c, args[1:])
@@ -47,12 +49,12 @@ func cmdLearnSave(c *cliContext, args []string) (any, []string, error) {
 	}
 	var bundle studyBundle
 	if err := json.Unmarshal(raw, &bundle); err != nil {
-		return nil, nil, cliErrorHint("usage", "学习记录不是合法 JSON："+err.Error(),
+		return nil, nil, apperr.WithHint("usage", "学习记录不是合法 JSON："+err.Error(),
 			"字段见 references/cli.md 的 learn save 一节")
 	}
 	store, err := openHistory()
 	if err != nil {
-		return nil, nil, cliErrorHint("db", "历史库打不开："+err.Error(), "")
+		return nil, nil, apperr.WithHint("db", "历史库打不开："+err.Error(), "")
 	}
 	defer store.close()
 	if err := store.validateStudy(bundle); err != nil {
@@ -66,7 +68,7 @@ func cmdLearnSave(c *cliContext, args []string) (any, []string, error) {
 	}
 	ids, err := store.saveStudy(bundle, raw, time.Now())
 	if err != nil {
-		return nil, nil, cliErrorHint("db", "保存学习记录失败："+err.Error(), "")
+		return nil, nil, apperr.WithHint("db", "保存学习记录失败："+err.Error(), "")
 	}
 	return ids, nil, nil
 }
@@ -81,10 +83,10 @@ func readBundle(file string) ([]byte, error) {
 		data, err = os.ReadFile(file)
 	}
 	if err != nil {
-		return nil, cliErrorf("io", "读学习记录失败：%s", err.Error())
+		return nil, apperr.New("io", "读学习记录失败：%s", err.Error())
 	}
 	if len(strings.TrimSpace(string(data))) == 0 {
-		return nil, cliErrorHint("usage", "学习记录为空", "用 -f session.json 或从 stdin 传入 JSON")
+		return nil, apperr.WithHint("usage", "学习记录为空", "用 -f session.json 或从 stdin 传入 JSON")
 	}
 	return data, nil
 }
@@ -99,12 +101,12 @@ func cmdLearnDue(c *cliContext, args []string) (any, []string, error) {
 	now := time.Now()
 	store, err := openHistory()
 	if err != nil {
-		return nil, nil, cliErrorHint("db", "历史库打不开："+err.Error(), "")
+		return nil, nil, apperr.WithHint("db", "历史库打不开："+err.Error(), "")
 	}
 	defer store.close()
 	quizzes, err := store.dueQuizzes(now, *limit*5)
 	if err != nil {
-		return nil, nil, cliErrorHint("db", "读练习失败："+err.Error(), "")
+		return nil, nil, apperr.WithHint("db", "读练习失败："+err.Error(), "")
 	}
 	out := []map[string]any{}
 	for _, q := range quizzes {
@@ -142,7 +144,7 @@ func cmdLearnAnswer(c *cliContext, args []string) (any, []string, error) {
 		var err error
 		id, err = strconv.ParseInt(args[0], 10, 64)
 		if err != nil || id <= 0 {
-			return nil, nil, cliErrorHint("usage", "quizId 必须是正整数", "")
+			return nil, nil, apperr.WithHint("usage", "quizId 必须是正整数", "")
 		}
 		args = args[1:]
 	}
@@ -154,28 +156,28 @@ func cmdLearnAnswer(c *cliContext, args []string) (any, []string, error) {
 		if parseErr == nil && parsed > 0 {
 			id = parsed
 		} else {
-			return nil, nil, cliErrorHint("usage", "quizId 必须是正整数", "")
+			return nil, nil, apperr.WithHint("usage", "quizId 必须是正整数", "")
 		}
 	} else if fs.NArg() != 0 {
-		return nil, nil, cliErrorHint("usage", "多余的参数："+strings.Join(fs.Args(), " "), "")
+		return nil, nil, apperr.WithHint("usage", "多余的参数："+strings.Join(fs.Args(), " "), "")
 	}
 	if id <= 0 {
-		return nil, nil, cliErrorHint("usage", "用法：transreader learn answer <quizId> --answer B", "")
+		return nil, nil, apperr.WithHint("usage", "用法：transreader learn answer <quizId> --answer B", "")
 	}
 	if strings.TrimSpace(*answer) == "" {
-		return nil, nil, cliErrorHint("usage", "缺少 --answer", "")
+		return nil, nil, apperr.WithHint("usage", "缺少 --answer", "")
 	}
 	store, err := openHistory()
 	if err != nil {
-		return nil, nil, cliErrorHint("db", "历史库打不开："+err.Error(), "")
+		return nil, nil, apperr.WithHint("db", "历史库打不开："+err.Error(), "")
 	}
 	defer store.close()
 	q, err := store.quizByID(id)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			return nil, nil, cliErrorf("not_found", "没有这道题：%d", id)
+			return nil, nil, apperr.New("not_found", "没有这道题：%d", id)
 		}
-		return nil, nil, cliErrorHint("db", "读练习失败："+err.Error(), "")
+		return nil, nil, apperr.WithHint("db", "读练习失败："+err.Error(), "")
 	}
 	correct, automatic := gradeQuiz(q, *answer)
 	if !automatic {
@@ -185,7 +187,7 @@ func cmdLearnAnswer(c *cliContext, args []string) (any, []string, error) {
 		case "false":
 			correct = false
 		default:
-			return nil, nil, cliErrorHint("usage",
+			return nil, nil, apperr.WithHint("usage",
 				"这种题需要 Agent 判断：加 --correct true|false --feedback \"...\"",
 				"答案会在返回里给出，便于解释")
 		}
@@ -199,7 +201,7 @@ func cmdLearnAnswer(c *cliContext, args []string) (any, []string, error) {
 	now := time.Now()
 	interval, due, err := store.recordAnswer(q, *answer, *feedback, correct, now)
 	if err != nil {
-		return nil, nil, cliErrorHint("db", "保存作答失败："+err.Error(), "")
+		return nil, nil, apperr.WithHint("db", "保存作答失败："+err.Error(), "")
 	}
 	return map[string]any{
 		"quizId": q.ID, "correct": correct, "answer": *answer,
@@ -224,12 +226,12 @@ func cmdLearnWeak(c *cliContext, args []string) (any, []string, error) {
 	}
 	store, err := openHistory()
 	if err != nil {
-		return nil, nil, cliErrorHint("db", "历史库打不开："+err.Error(), "")
+		return nil, nil, apperr.WithHint("db", "历史库打不开："+err.Error(), "")
 	}
 	defer store.close()
 	rows, err := store.weakPoints(*limit)
 	if err != nil {
-		return nil, nil, cliErrorHint("db", "读薄弱点失败："+err.Error(), "")
+		return nil, nil, apperr.WithHint("db", "读薄弱点失败："+err.Error(), "")
 	}
 	out := make([]map[string]any, 0, len(rows))
 	for _, w := range rows {
@@ -268,12 +270,12 @@ func cmdLearnList(c *cliContext, args []string) (any, []string, error) {
 	}
 	store, err := openHistory()
 	if err != nil {
-		return nil, nil, cliErrorHint("db", "历史库打不开："+err.Error(), "")
+		return nil, nil, apperr.WithHint("db", "历史库打不开："+err.Error(), "")
 	}
 	defer store.close()
 	rows, err := store.recentStudySessions(*limit * 2)
 	if err != nil {
-		return nil, nil, cliErrorHint("db", "读学习记录失败："+err.Error(), "")
+		return nil, nil, apperr.WithHint("db", "读学习记录失败："+err.Error(), "")
 	}
 	out := make([]map[string]any, 0, len(rows))
 	for _, s := range rows {
@@ -300,24 +302,24 @@ func cmdLearnExport(c *cliContext, args []string) (any, []string, error) {
 	}
 	store, err := openHistory()
 	if err != nil {
-		return nil, nil, cliErrorHint("db", "历史库打不开："+err.Error(), "")
+		return nil, nil, apperr.WithHint("db", "历史库打不开："+err.Error(), "")
 	}
 	defer store.close()
 	switch *format {
 	case "md", "markdown":
 		content, err := store.exportStudy()
 		if err != nil {
-			return nil, nil, cliErrorHint("db", "导出失败："+err.Error(), "")
+			return nil, nil, apperr.WithHint("db", "导出失败："+err.Error(), "")
 		}
 		return map[string]any{"format": "md", "content": content}, nil, nil
 	case "json":
 		rows, err := store.recentStudySessions(1000)
 		if err != nil {
-			return nil, nil, cliErrorHint("db", "导出失败："+err.Error(), "")
+			return nil, nil, apperr.WithHint("db", "导出失败："+err.Error(), "")
 		}
 		return map[string]any{"format": "json", "sessions": rows}, nil, nil
 	default:
-		return nil, nil, cliErrorHint("usage", "--format 只能是 md 或 json", "")
+		return nil, nil, apperr.WithHint("usage", "--format 只能是 md 或 json", "")
 	}
 }
 
@@ -328,18 +330,18 @@ func cmdLearnDelete(c *cliContext, args []string) (any, []string, error) {
 		return nil, nil, err
 	}
 	if *session <= 0 {
-		return nil, nil, cliErrorHint("usage", "缺少 --session <id>", "用 transreader learn list 查看")
+		return nil, nil, apperr.WithHint("usage", "缺少 --session <id>", "用 transreader learn list 查看")
 	}
 	store, err := openHistory()
 	if err != nil {
-		return nil, nil, cliErrorHint("db", "历史库打不开："+err.Error(), "")
+		return nil, nil, apperr.WithHint("db", "历史库打不开："+err.Error(), "")
 	}
 	defer store.close()
 	if err := store.deleteStudySession(*session); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			return nil, nil, cliErrorf("not_found", "没有这条学习记录：%d", *session)
+			return nil, nil, apperr.New("not_found", "没有这条学习记录：%d", *session)
 		}
-		return nil, nil, cliErrorHint("db", "删除失败："+err.Error(), "")
+		return nil, nil, apperr.WithHint("db", "删除失败："+err.Error(), "")
 	}
 	return map[string]any{"deleted": *session}, nil, nil
 }

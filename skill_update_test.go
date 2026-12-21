@@ -14,6 +14,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"transreader-go/internal/apperr"
 )
 
 func testSkillZip(t *testing.T, files map[string]string) []byte {
@@ -166,7 +168,7 @@ func TestSkillUpdateRejectsTamperedSignature(t *testing.T) {
 
 	if _, err := applySkillUpdate(context.Background(), skillUpdateOptions{}); err == nil {
 		t.Fatal("tampered signature was accepted")
-	} else if ce, ok := err.(*cliError); !ok || ce.Code != "skill_signature" {
+	} else if ce, ok := err.(*apperr.Error); !ok || ce.Code != "skill_signature" {
 		t.Fatalf("error = %#v", err)
 	}
 }

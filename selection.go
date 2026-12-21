@@ -27,7 +27,7 @@ func (a *app) overlayShown() bool {
 // the reader's yes to translating it. It reports whether the card opened.
 func (a *app) selectionMade(sel barSelection) bool {
 	long := a.cfg.LongTextThreshold > 0 && len(sel.Text) > a.cfg.LongTextThreshold
-	if a.cfg.selectionBarEnabled() || long {
+	if a.cfg.SelectionBarEnabled() || long {
 		a.offerSelection(sel)
 		return false
 	}
