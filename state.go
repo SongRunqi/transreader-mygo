@@ -52,6 +52,12 @@ type item struct {
 	// retrying is set while the request runs again after its connection
 	// dropped before any answer came.
 	retrying bool
+	// analyzing is set while the model works on the grammar of sentences
+	// DeepL already translated.
+	analyzing bool
+	// Note is said under a translation that worked but is missing part, as
+	// when DeepL translated and the grammar analysis failed.
+	Note string
 }
 
 // app is the state the window shows.
@@ -282,6 +288,26 @@ func (a *app) run(it *item) {
 	handle := func(u StreamUpdate) {
 		a.mu.Lock()
 		it.retrying = false
+		if u.Revise && u.Idx < len(it.cards) {
+			// The model adding its grammar to a sentence DeepL translated.
+			it.analyzing = true
+			part := it.cards[u.Idx]
+			if u.Final != nil {
+				part.s = *u.Final
+				if u.Idx < len(it.Sentences) {
+					it.Sentences[u.Idx] = *u.Final
+				}
+			} else {
+				applyUpdate(&part.s, u)
+			}
+			a.mu.Unlock()
+			if it.inCard {
+				a.refreshStreaming()
+			} else {
+				a.refresh()
+			}
+			return
+		}
 		if u.Final != nil {
 			part := currentPart(it)
 			part.s = *u.Final
@@ -313,12 +339,22 @@ func (a *app) run(it *item) {
 		// shows is exactly what a translation shows.
 		a.demoStream(it.Text, handle)
 	} else {
-		err = a.cfg.translateStream(ctx, a.client, it.Text, handle)
+		err = a.cfg.translate(ctx, a.client, it.Text, handle)
+		if a.cfg.useDeepL() {
+			go a.refreshDeepLUsage(20 * time.Second)
+		}
 	}
 
 	a.mu.Lock()
 	it.retrying = false
+	it.analyzing = false
 	it.Elapsed = time.Since(it.Started)
+	var analysisErr *analysisError
+	if errors.As(err, &analysisErr) && len(it.Sentences) > 0 {
+		// DeepL's translation stands; only its grammar is missing.
+		it.Note = analysisErr.Error()
+		err = nil
+	}
 	switch {
 	case errors.Is(err, context.DeadlineExceeded):
 		it.Status, it.Err = "error", "请求超时"

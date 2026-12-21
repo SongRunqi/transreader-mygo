@@ -28,6 +28,13 @@ type settingsState struct {
 	APIKey    string
 	ShowKey   bool
 	Model     string // the custom model; empty uses the provider's default
+	Format    int    // 0 OpenAI-compatible, 1 Anthropic
+	BaseURL   string // the address the reader gave; empty uses the built-in one
+
+	Engine     int // 0 the model translates, 1 DeepL translates
+	DeepLKeys  []string
+	DeepLDraft string
+	DeepLError string
 
 	DisplayMode int // 0 read, 1 analyze
 	// TreeExpanded opens the result card's grammar tree to its second level.
@@ -125,7 +132,9 @@ func (a *app) settingsSections() []settingsSection {
 	}
 	list := []settingsSection{
 		{"provider", "AI 服务商", "翻译用哪家的模型，以及它的 API Key。", lineIconSparkle,
-			[]string{"服务商", "API Key", "模型", "测试连接", "DeepSeek", "MiniMax", "GLM", "Kimi"}},
+			[]string{"服务商", "接口格式", "接口地址", "API Key", "模型", "测试连接", "DeepSeek", "MiniMax", "GLM", "Kimi", "Anthropic", "Claude", "OpenAI", "自定义"}},
+		{"engine", "翻译引擎", "谁来翻译：AI 模型，或者 DeepL 加 AI 语法分析。", lineIconTranslate,
+			[]string{"翻译引擎", "DeepL", "DeepL API Key", "用量", "余额", "额度"}},
 		{"display", "显示", "翻译卡片先给你看什么。", lineIconCard,
 			[]string{"翻译卡片", "阅读模式", "分析模式", "语法树默认展开", "划词结果卡"}},
 		{"shortcuts", "快捷键", "在任何应用里都能用的全局快捷键。", lineIconKeyboard, shortcutWords},
@@ -151,14 +160,25 @@ func (a *app) showSettings() {
 	a.stopRecording()
 	a.settingsForm = a.formFromConfig()
 	a.tab = tabSettings
+	if a.cfg.useDeepL() {
+		go a.refreshDeepLUsage(time.Minute)
+	}
 	a.focusWindow()
 	a.refresh()
 }
 
 func (a *app) formFromConfig() settingsState {
 	keys := make([]string, 0, len(providers))
-	for _, id := range []string{"deepseek", "minimax", "glm", "kimi"} {
+	for _, id := range providerOrder {
 		keys = append(keys, providers[id].Name)
+	}
+	format := 0
+	if a.cfg.apiFormat() == formatAnthropic {
+		format = 1
+	}
+	engine := 0
+	if a.cfg.useDeepL() {
+		engine = 1
 	}
 	display := 0
 	if a.cfg.DisplayMode == "analyze" {
@@ -190,6 +210,10 @@ func (a *app) formFromConfig() settingsState {
 		Providers:     keys,
 		APIKey:        a.cfg.apiKey(),
 		Model:         a.cfg.CustomModels[a.cfg.providerName()],
+		Format:        format,
+		BaseURL:       a.cfg.BaseURLs[a.cfg.providerName()],
+		Engine:        engine,
+		DeepLKeys:     append([]string(nil), a.cfg.DeepLKeys...),
 		DisplayMode:   display,
 		TreeExpanded:  a.cfg.CardTreeExpanded,
 		Monitor:       a.cfg.MonitorEnabled,
@@ -283,6 +307,8 @@ func (a *app) settingsView(c *ui.Context, pal palette) {
 				switch form.Section {
 				case "provider":
 					s.providerPage()
+				case "engine":
+					s.enginePage()
 				case "display":
 					s.displayPage()
 				case "shortcuts":
@@ -378,17 +404,46 @@ func (s *setCtx) savedMark() {
 // ─── AI 服务商 ───
 
 func (s *setCtx) providerPage() {
-	c, a, form := s.c, s.a, s.form
+	c, pal, a, form := s.c, s.pal, s.a, s.form
+	id := providerID(form.Provider)
 	s.card(func() {
 		s.row("服务商", "", func() {
 			if ui.Select(c, &form.Provider, form.Providers).Width(200).Changed() {
 				id := providerID(form.Provider)
 				form.APIKey = a.cfg.APIKeys[id]
 				form.Model = a.cfg.CustomModels[id]
+				form.BaseURL = a.cfg.BaseURLs[id]
+				form.Format = 0
+				if a.cfg.formatFor(id) == formatAnthropic {
+					form.Format = 1
+				}
 				form.ShowKey = false
-				a.mu.Lock()
-				a.settingsTest = connTest{}
-				a.mu.Unlock()
+				a.resetConnTest()
+				a.commitSettings()
+			}
+		})
+		s.row("接口格式", "Anthropic 格式走 /v1/messages，OpenAI 格式走 /chat/completions。", func() {
+			if pillSegmented(c, pal, &form.Format, 220, "OpenAI 兼容", "Anthropic").Changed() {
+				a.resetConnTest()
+				a.commitSettings()
+			}
+		})
+		format := formatOpenAI
+		if form.Format == 1 {
+			format = formatAnthropic
+		}
+		def := defaultBaseURL(id, format)
+		desc, placeholder := "留空就用服务商的默认地址。", def
+		if def == "" {
+			desc, placeholder = "这家服务商没有内置这种格式的地址，需要自己填。", "https://…"
+		}
+		s.row("接口地址", desc, func() {
+			in := ui.TextInput(c, &form.BaseURL).Placeholder(placeholder).Width(230).Label("接口地址")
+			if in.Changed() {
+				a.resetConnTest()
+			}
+			if in.FocusLeft() || in.Submitted() {
+				form.BaseURL = strings.TrimSpace(form.BaseURL)
 				a.commitSettings()
 			}
 		})
@@ -398,9 +453,7 @@ func (s *setCtx) providerPage() {
 				in.Password()
 			}
 			if in.Changed() {
-				a.mu.Lock()
-				a.settingsTest = connTest{}
-				a.mu.Unlock()
+				a.resetConnTest()
 			}
 			if in.FocusLeft() || in.Submitted() {
 				a.commitSettings()
@@ -413,18 +466,30 @@ func (s *setCtx) providerPage() {
 				form.ShowKey = !form.ShowKey
 			}
 		})
-		model := providers[providerID(form.Provider)].Model
-		s.row("模型", "留空就用服务商推荐的模型。", func() {
-			in := ui.TextInput(c, &form.Model).Placeholder("默认 " + model).Width(230).Label("模型")
+		model := providers[id].Model
+		modelDesc, modelHint := "留空就用服务商推荐的模型。", "默认 "+model
+		if model == "" {
+			modelDesc, modelHint = "这家服务商需要填模型名。", "模型名"
+		}
+		s.row("模型", modelDesc, func() {
+			in := ui.TextInput(c, &form.Model).Placeholder(modelHint).Width(230).Label("模型")
 			if in.FocusLeft() || in.Submitted() {
 				form.Model = strings.TrimSpace(form.Model)
 				a.commitSettings()
 			}
 		})
-		s.row("测试连接", "用现在的服务商、Key 和代理发一次请求。", func() {
+		s.row("测试连接", "用现在的服务商、接口、Key 和代理发一次请求。", func() {
 			s.connTestControl()
 		})
 	})
+}
+
+// resetConnTest forgets the last connection test, which no longer says
+// anything about settings that changed.
+func (a *app) resetConnTest() {
+	a.mu.Lock()
+	a.settingsTest = connTest{}
+	a.mu.Unlock()
 }
 
 // connTestControl is the test button and what the last test found.
@@ -468,11 +533,14 @@ func (a *app) testConnection() {
 	}
 	a.settingsTest = connTest{busy: true}
 	cfg := *a.cfg
-	cfg.APIKeys = map[string]string{cfg.providerName(): a.cfg.apiKey()}
+	id := cfg.providerName()
+	cfg.APIKeys = map[string]string{id: a.cfg.apiKey()}
 	cfg.CustomModels = map[string]string{}
-	if m, ok := a.cfg.CustomModels[cfg.providerName()]; ok {
-		cfg.CustomModels[cfg.providerName()] = m
+	if m, ok := a.cfg.CustomModels[id]; ok {
+		cfg.CustomModels[id] = m
 	}
+	cfg.APIFormats = map[string]string{id: a.cfg.apiFormat()}
+	cfg.BaseURLs = map[string]string{id: a.cfg.BaseURLs[id]}
 	a.mu.Unlock()
 	a.refresh()
 
@@ -488,6 +556,12 @@ func (a *app) testConnection() {
 func runConnectionTest(cfg *Config) connTest {
 	if strings.TrimSpace(cfg.apiKey()) == "" {
 		return connTest{done: true, msg: "还没填 API Key"}
+	}
+	if strings.TrimSpace(cfg.baseURL()) == "" {
+		return connTest{done: true, msg: "还没填接口地址"}
+	}
+	if cfg.model() == "" {
+		return connTest{done: true, msg: "还没填模型"}
 	}
 	client, err := newChatClient(cfg)
 	if err != nil {
@@ -1050,13 +1124,35 @@ func (a *app) applySettings(form settingsState) {
 		oldShortcuts[sc.Action] = a.cfg.shortcut(sc.Action)
 	}
 
+	oldDeepL := strings.Join(a.cfg.DeepLKeys, "\n")
 	a.cfg.Provider = providerID(form.Provider)
-	a.cfg.APIKeys[a.cfg.providerName()] = strings.TrimSpace(form.APIKey)
+	id := a.cfg.providerName()
+	a.cfg.APIKeys[id] = strings.TrimSpace(form.APIKey)
 	if m := strings.TrimSpace(form.Model); m != "" {
-		a.cfg.CustomModels[a.cfg.providerName()] = m
+		a.cfg.CustomModels[id] = m
 	} else {
-		delete(a.cfg.CustomModels, a.cfg.providerName())
+		delete(a.cfg.CustomModels, id)
 	}
+	format := formatOpenAI
+	if form.Format == 1 {
+		format = formatAnthropic
+	}
+	if format == providers[id].Format {
+		delete(a.cfg.APIFormats, id)
+	} else {
+		a.cfg.APIFormats[id] = format
+	}
+	if u := strings.TrimSpace(form.BaseURL); u != "" {
+		a.cfg.BaseURLs[id] = u
+	} else {
+		delete(a.cfg.BaseURLs, id)
+	}
+	if form.Engine == 1 {
+		a.cfg.Engine = engineDeepL
+	} else {
+		a.cfg.Engine = engineAI
+	}
+	a.cfg.DeepLKeys = cleanKeys(form.DeepLKeys)
 	if form.DisplayMode == 1 {
 		a.cfg.DisplayMode = "analyze"
 	} else {
@@ -1130,6 +1226,9 @@ func (a *app) applySettings(form settingsState) {
 		if client, err := newChatClient(a.cfg); err == nil {
 			a.client = client
 		}
+	}
+	if a.cfg.useDeepL() && strings.Join(a.cfg.DeepLKeys, "\n") != oldDeepL {
+		go a.refreshDeepLUsage(time.Minute)
 	}
 	go a.applyMonitorState()
 	if updaterReady && mygo.Updater.Enabled() {

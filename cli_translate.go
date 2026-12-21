@@ -57,11 +57,15 @@ func cmdTranslate(c *cliContext, args []string) (any, []string, error) {
 	noSave := fs.Bool("no-save", false, "do not add the translation to the history")
 	source := fs.String("source", "cli", "source app recorded with the history entry")
 	compact := fs.Bool("compact", false, "leave out the grammar tree")
+	engine := fs.String("engine", "", "ai or deepl (default: as set in the app)")
 	if err := c.parse(fs, args); err != nil {
 		return nil, nil, err
 	}
 	if *mode != "" && *mode != "read" && *mode != "analyze" {
 		return nil, nil, cliErrorHint("usage", "--mode 只能是 read 或 analyze", "")
+	}
+	if *engine != "" && *engine != engineAI && *engine != engineDeepL {
+		return nil, nil, cliErrorHint("usage", "--engine 只能是 ai 或 deepl", "")
 	}
 
 	text, err := readCLIText(fs.Args(), *file)
@@ -73,7 +77,14 @@ func cmdTranslate(c *cliContext, args []string) (any, []string, error) {
 	if *mode != "" {
 		cfg.DisplayMode = *mode
 	}
-	if cfg.apiKey() == "" {
+	if *engine != "" {
+		cfg.Engine = *engine
+	}
+	switch {
+	case cfg.useDeepL() && len(cfg.DeepLKeys) == 0:
+		return nil, nil, cliErrorHint("no_api_key", "未配置 DeepL API Key",
+			"在 TransReader 设置的「翻译引擎」里添加，或修改 "+configPath())
+	case !cfg.useDeepL() && cfg.apiKey() == "":
 		return nil, nil, cliErrorHint("no_api_key",
 			fmt.Sprintf("未配置 %s 的 API Key", cfg.provider().Name),
 			"在 TransReader 设置里填写，或修改 "+configPath())
@@ -91,6 +102,12 @@ func cmdTranslate(c *cliContext, args []string) (any, []string, error) {
 	start := time.Now()
 	sentences, err := translateText(ctx, cfg, client, text)
 	elapsed := time.Since(start)
+	var warnings []string
+	var analysisErr *analysisError
+	if errors.As(err, &analysisErr) && len(sentences) > 0 {
+		warnings = append(warnings, analysisErr.Error())
+		err = nil
+	}
 	if err != nil {
 		return nil, nil, translateCLIError(err)
 	}
@@ -103,9 +120,18 @@ func cmdTranslate(c *cliContext, args []string) (any, []string, error) {
 		"elapsedMs":  elapsed.Milliseconds(),
 		"sentences":  sentencesForCLI(sentences, *compact),
 		"characters": len([]rune(text)),
+		"engine":     cfg.Engine,
 	}
-
-	var warnings []string
+	if cfg.useDeepL() {
+		if !cfg.aiReady() {
+			data["provider"], data["model"] = "", ""
+			warnings = append(warnings, "AI 服务商未配置，只有 DeepL 译文，没有语法分析")
+		}
+		uctx, ucancel := context.WithTimeout(context.Background(), 5*time.Second)
+		deeplKeys.refresh(uctx, client, cfg.DeepLKeys, 0)
+		ucancel()
+		data["deepl"] = deeplUsageForCLI(deeplKeys.views(cfg.DeepLKeys))
+	}
 	if !*noSave {
 		store, openErr := openHistory()
 		if openErr != nil {
@@ -208,6 +234,34 @@ func cmdWord(c *cliContext, args []string) (any, []string, error) {
 		}
 	}
 	return data, warnings, nil
+}
+
+// deeplUsageForCLI is each DeepL key's usage, without the key.
+func deeplUsageForCLI(views []deeplKeyView) []map[string]any {
+	out := make([]map[string]any, 0, len(views))
+	for _, v := range views {
+		m := map[string]any{
+			"key":       v.Mask,
+			"free":      v.Free,
+			"known":     v.Known,
+			"exhausted": v.Exhausted,
+			"invalid":   v.Invalid,
+		}
+		if v.Known {
+			m["used"] = v.Count
+			if v.Unlimited {
+				m["unlimited"] = true
+			} else {
+				m["limit"] = v.Limit
+				m["remaining"] = v.remaining()
+			}
+		}
+		if v.Err != "" {
+			m["error"] = v.Err
+		}
+		out = append(out, m)
+	}
+	return out
 }
 
 // readCLIText gets the text from the arguments, a file, or stdin.

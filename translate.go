@@ -60,6 +60,9 @@ type StreamUpdate struct {
 	Idx int
 	// Final is a sentence whose JSON closed: it replaces everything streamed.
 	Final *Sentence
+	// Revise marks an update to sentence Idx after it was finished: DeepL
+	// translated it, and the model is adding its grammar.
+	Revise bool
 
 	// EN and ZH are the text written so far, before both are complete.
 	EN, ZH string
@@ -358,16 +361,22 @@ func unmarshalSentence(raw string, s *Sentence) error {
 }
 
 // translateText translates text without a window, collecting the sentences the
-// stream parser finishes. It is what the CLI uses: the GUI shows the same
+// stream parser finishes. With DeepL, an *analysisError comes back with the
+// translated sentences when only the grammar analysis failed. It is what the CLI uses: the GUI shows the same
 // updates as they arrive.
 func translateText(ctx context.Context, cfg *Config, client *chatClient, text string) ([]Sentence, error) {
 	var sentences []Sentence
-	err := cfg.translateStream(ctx, client, text, func(u StreamUpdate) {
-		if u.Final != nil {
+	err := cfg.translate(ctx, client, text, func(u StreamUpdate) {
+		switch {
+		case u.Final == nil:
+		case u.Revise && u.Idx < len(sentences):
+			sentences[u.Idx] = *u.Final
+		default:
 			sentences = append(sentences, *u.Final)
 		}
 	})
 	if err != nil {
+		// An *analysisError comes with DeepL's sentences, which stand.
 		return sentences, err
 	}
 	if len(sentences) == 0 {

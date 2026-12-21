@@ -222,6 +222,7 @@ func (a *app) resultsToolbar(c *ui.Context, pal palette) {
 			toolButton(c, pal, iconClipboard, "翻译剪贴板", func() { a.translateClipboard() })
 			toolButton(c, pal, iconPlay, "演示", func() { a.startDemo() })
 			ui.Spacer(c)
+			a.deeplUsageChip(c, pal)
 			if len(a.items) > 0 {
 				toolButton(c, pal, nil, "清空", func() {
 					a.mu.Lock()
@@ -352,6 +353,10 @@ func (a *app) translationBlock(c *ui.Context, pal palette, it *item, index int) 
 			for ci, part := range it.cards {
 				a.sentenceCard(c, pal, it, part, ci)
 			}
+			if it.Note != "" {
+				ui.Text(c, it.Note).FontSize(12).LineHeight(1.5).
+					TextColor(pal.muted).Selectable().PaddingStart(4)
+			}
 			if it.Status == "error" && it.Err != "" {
 				// The message wraps inside the card, whatever its length: a
 				// provider's JSON error used to run off the window.
@@ -377,6 +382,9 @@ func (a *app) blockProgress(pal palette, it *item) (label string, col ui.Color, 
 	}
 	if it.retrying {
 		return "连接断开，正在重试…", pal.orange, true
+	}
+	if it.analyzing {
+		return "语法分析中…", pal.muted.Alpha(0.8), true
 	}
 	label, col = "翻译中…", pal.muted.Alpha(0.8)
 	if it.Kind != kindTranslation {
