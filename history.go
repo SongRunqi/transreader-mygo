@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -324,18 +326,35 @@ func (h *history) recentWords(limit int) ([]wordEntry, error) {
 }
 
 // parseStoredTime reads the timestamp column, which the Python version wrote
-// as a Unix time, and as an ISO string in some rows.
+// as a Unix time, and as an ISO string in some rows. An ISO string without a
+// zone is local time, as Python's datetime.now().isoformat() writes it and as
+// the table's created_at column is. A Unix time past 1e11 is in milliseconds.
 func parseStoredTime(v any) time.Time {
 	switch t := v.(type) {
 	case float64:
+		if t > 1e11 {
+			return time.UnixMilli(int64(t))
+		}
 		return time.Unix(0, int64(t*1e9))
 	case int64:
+		if t > 1e11 {
+			return time.UnixMilli(t)
+		}
 		return time.Unix(t, 0)
+	case []byte:
+		return parseStoredTime(string(t))
 	case string:
-		for _, layout := range []string{time.RFC3339, "2006-01-02T15:04:05Z", "2006-01-02 15:04:05"} {
-			if parsed, err := time.Parse(layout, t); err == nil {
+		t = strings.TrimSpace(t)
+		if parsed, err := time.Parse(time.RFC3339Nano, t); err == nil {
+			return parsed
+		}
+		for _, layout := range []string{"2006-01-02T15:04:05.999999999", "2006-01-02 15:04:05.999999999", "2006-01-02T15:04", "2006-01-02 15:04"} {
+			if parsed, err := time.ParseInLocation(layout, t, time.Local); err == nil {
 				return parsed
 			}
+		}
+		if f, err := strconv.ParseFloat(t, 64); err == nil {
+			return parseStoredTime(f)
 		}
 	}
 	return time.Time{}
