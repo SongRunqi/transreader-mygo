@@ -60,17 +60,34 @@ func (h *history) setReviewMark(k reviewKey, on bool, now time.Time) error {
 }
 
 // countWordLookups counts the words looked up since from, or all of them
-// when from is zero.
+// when from is zero. A row whose time SQL cannot compare is read and checked
+// here, as translationsFiltered checks it.
 func (h *history) countWordLookups(from time.Time) (int, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	var n int
-	var err error
 	if from.IsZero() {
-		err = h.db.QueryRow(`SELECT COUNT(*) FROM word_lookups`).Scan(&n)
-	} else {
-		err = h.db.QueryRow(`SELECT COUNT(*) FROM word_lookups WHERE timestamp >= ?`,
-			float64(from.UnixNano())/1e9).Scan(&n)
+		err := h.db.QueryRow(`SELECT COUNT(*) FROM word_lookups`).Scan(&n)
+		return n, err
 	}
-	return n, err
+	since := float64(from.UnixNano()) / 1e9
+	if err := h.db.QueryRow(`SELECT COUNT(*) FROM word_lookups
+		WHERE typeof(timestamp) IN ('real', 'integer') AND timestamp <= 1e11 AND timestamp >= ?`, since).Scan(&n); err != nil {
+		return 0, err
+	}
+	rows, err := h.db.Query(`SELECT timestamp FROM word_lookups WHERE ` + notSecondsSQL)
+	if err != nil {
+		return 0, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var ts any
+		if err := rows.Scan(&ts); err != nil {
+			return 0, err
+		}
+		if inTimeRange(parseStoredTime(ts), from, time.Time{}) {
+			n++
+		}
+	}
+	return n, rows.Err()
 }

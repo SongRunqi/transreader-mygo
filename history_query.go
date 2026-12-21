@@ -56,12 +56,17 @@ func (h *history) translationsFiltered(from, to time.Time, limit int, q string) 
 	defer h.mu.Unlock()
 	where := []string{"1=1"}
 	var params []any
+	// SQL can only compare the rows that hold a Unix time in seconds: a row
+	// the Python version wrote as an ISO string compares greater than any
+	// number, so it passed every lower bound and showed up as today's. The
+	// range is narrowed here for those rows and checked again below on the
+	// time each row parses to.
 	if !from.IsZero() {
-		where = append(where, "timestamp >= ?")
+		where = append(where, "("+notSecondsSQL+" OR timestamp >= ?)")
 		params = append(params, float64(from.UnixNano())/1e9)
 	}
 	if !to.IsZero() {
-		where = append(where, "timestamp < ?")
+		where = append(where, "("+notSecondsSQL+" OR timestamp < ?)")
 		params = append(params, float64(to.UnixNano())/1e9)
 	}
 	if q = strings.TrimSpace(q); q != "" {
@@ -71,7 +76,8 @@ func (h *history) translationsFiltered(from, to time.Time, limit int, q string) 
 	}
 	query := `SELECT id, timestamp, source_text, source_app, source_url, elapsed_ms, sentences
 		FROM translations WHERE ` + strings.Join(where, " AND ") + ` ORDER BY id DESC`
-	if limit > 0 {
+	ranged := !from.IsZero() || !to.IsZero()
+	if limit > 0 && !ranged {
 		query += " LIMIT ?"
 		params = append(params, limit)
 	}
@@ -91,10 +97,35 @@ func (h *history) translationsFiltered(from, to time.Time, limit int, q string) 
 			return nil, err
 		}
 		r.At = parseStoredTime(ts)
+		if ranged && !inTimeRange(r.At, from, to) {
+			continue
+		}
 		_ = json.Unmarshal([]byte(text), &r.Sentences)
 		out = append(out, r)
+		if limit > 0 && len(out) == limit {
+			break
+		}
 	}
 	return out, rows.Err()
+}
+
+// notSecondsSQL is true of a timestamp that SQL cannot compare with a Unix
+// time in seconds: an ISO string, or a time in milliseconds.
+const notSecondsSQL = "(typeof(timestamp) NOT IN ('real', 'integer') OR timestamp > 1e11)"
+
+// inTimeRange reports whether t is in [from, to), either end zero meaning
+// open. A time that could not be read is in no range.
+func inTimeRange(t, from, to time.Time) bool {
+	if t.IsZero() {
+		return false
+	}
+	if !from.IsZero() && t.Before(from) {
+		return false
+	}
+	if !to.IsZero() && !t.Before(to) {
+		return false
+	}
+	return true
 }
 
 // translationByID returns one translation with all its sentences.
