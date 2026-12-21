@@ -123,7 +123,8 @@ func TestOtherTabsScroll(t *testing.T) {
 			a.words = append(a.words, vocabEntry{Word: fmt.Sprintf("word%02d", i), ZH: "释义"})
 		}
 		a.tab = tabVocab
-		assertScrolls(t, a, "word39")
+		// The words are the list on the left; the entry beside it scrolls alone.
+		assertScrollsAt(t, a, "word39", 120)
 	})
 
 	t.Run("reading", func(t *testing.T) {
@@ -153,6 +154,12 @@ func TestOtherTabsScroll(t *testing.T) {
 
 func assertScrolls(t *testing.T, a *app, deepText string) {
 	t.Helper()
+	assertScrollsAt(t, a, deepText, 450)
+}
+
+// assertScrollsAt scrolls the window with the pointer at x.
+func assertScrollsAt(t *testing.T, a *app, deepText string, x float32) {
+	t.Helper()
 	tt := ui.NewTester(a.view, 900, 700)
 	before, ok := tt.Find(deepText)
 	if !ok {
@@ -161,7 +168,7 @@ func assertScrolls(t *testing.T, a *app, deepText string) {
 	if before.Y < 700 {
 		t.Fatalf("%q starts in the window at y=%v, so the page does not overflow", deepText, before.Y)
 	}
-	tt.Scroll(450, 400, 0, 3000)
+	tt.Scroll(x, 400, 0, 3000)
 	after, ok := tt.Find(deepText)
 	if !ok {
 		t.Fatalf("%q disappeared after scrolling", deepText)

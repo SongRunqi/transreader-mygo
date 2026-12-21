@@ -104,6 +104,7 @@ type app struct {
 	cancels      map[int64]context.CancelFunc
 	words        []vocabEntry
 	reading      readingState
+	vocabUI      vocabUIState // the 词库 tab's choice, lookups and undo
 	stats        statsState
 	search       string
 	settingsForm settingsState

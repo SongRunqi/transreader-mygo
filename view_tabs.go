@@ -1,9 +1,6 @@
 package main
 
 import (
-	"fmt"
-	"strings"
-
 	"github.com/egoist/mygo/ui"
 )
 
@@ -52,78 +49,4 @@ func truncate(s string, n int) string {
 		return s
 	}
 	return string(r[:n])
-}
-
-// reloadVocab reads the word list for the 词库 tab.
-func (a *app) reloadVocab() {
-	if a.vocab == nil {
-		return
-	}
-	words := a.vocab.list()
-	a.mu.Lock()
-	a.words = words
-	a.mu.Unlock()
-	a.refresh()
-}
-
-// vocabView lists the saved words, filtered by the search field.
-func (a *app) vocabView(c *ui.Context, pal palette) {
-	words := a.words
-	query := strings.ToLower(strings.TrimSpace(a.search))
-	if query != "" {
-		filtered := words[:0:0]
-		for _, w := range words {
-			if strings.Contains(strings.ToLower(w.Word), query) ||
-				strings.Contains(strings.ToLower(w.ZH), query) ||
-				strings.Contains(strings.ToLower(w.Meaning), query) {
-				filtered = append(filtered, w)
-			}
-		}
-		words = filtered
-	}
-
-	ui.Scroll(c).Grow(1).Children(func() {
-		ui.Column(c).Padding(12, 10).Gap(12).MaxWidth(900).AlignSelf(ui.Center).FillWidth().
-			Children(func() {
-				ui.Row(c).AlignItems(ui.Baseline).Gap(8).Children(func() {
-					ui.Text(c, "词库").FontSize(16).FontWeight(600).TextColor(pal.text)
-					ui.Text(c, fmt.Sprintf("%d 个", len(a.words))).FontSize(12).TextColor(pal.muted)
-				})
-				ui.TextInput(c, &a.search).Placeholder("搜索单词、释义…").Width(320)
-				if len(words) == 0 {
-					ui.Column(c).Padding(60, 20).Gap(8).AlignItems(ui.Center).Children(func() {
-						ui.Icon(c, iconJournal).FontSize(48).TextColor(pal.muted.Alpha(0.3))
-						ui.Text(c, "词库为空").FontSize(16).TextColor(pal.muted)
-						ui.Text(c, "双击翻译结果中的英文单词可查词并添加").FontSize(13).TextColor(pal.muted)
-					})
-					return
-				}
-				for _, w := range words {
-					word := w.Word
-					ui.Column(c).Padding(6, 2, 6, 2).Children(func() {
-						ui.Row(c).AlignItems(ui.Baseline).Gap(8).Children(func() {
-							ui.Text(c, word).Font(fontSerif).FontSize(14).FontWeight(600).TextColor(pal.text)
-							if pos := shortPos(w.Pos); pos != "" {
-								ui.Text(c, pos).Font(fontSerif).Italic().FontSize(11).TextColor(pal.muted)
-							}
-							if w.ZH != "" {
-								ui.Text(c, plainText(w.ZH)).FontSize(12).TextColor(pal.text)
-							}
-							ui.Spacer(c)
-							if iconButton(c, pal, iconVolume, "播放发音", pal.muted) {
-								a.pronounce(wordResult{Word: word})
-							}
-							starButton(c, pal, true, func() {
-								_, _ = a.vocab.remove(word)
-								a.reloadVocab()
-							})
-						})
-						if w.Context != "" {
-							ui.Text(c, plainText(w.Context)).FontSize(11).TextColor(pal.muted.Alpha(0.75)).
-								Margin(3, 0, 0, 0).Selectable()
-						}
-					})
-				}
-			})
-	})
 }
