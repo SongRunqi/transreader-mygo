@@ -43,14 +43,7 @@ func (a *app) toggleVocab(w *wordResult, context string) {
 		return
 	}
 	if a.isSaved(w.Word) {
-		removed, err := a.vocab.remove(w.Word)
-		switch {
-		case err != nil:
-			a.setStatus("取消收藏失败：" + err.Error())
-		case removed:
-			a.setStatus("已取消收藏：" + w.Word)
-		}
-		a.reloadVocab()
+		a.removeVocab(w.Word)
 		return
 	}
 	a.addVocab(w, context)
