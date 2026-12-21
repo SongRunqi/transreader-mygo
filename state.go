@@ -103,7 +103,7 @@ type app struct {
 	installMsg   string
 	cancels      map[int64]context.CancelFunc
 	words        []vocabEntry
-	history      []historyEntry
+	reading      readingState
 	stats        statsData
 	search       string
 	settingsForm settingsState
@@ -627,20 +627,6 @@ func (a *app) selectTab(i int) {
 		a.settingsForm = a.formFromConfig()
 	}
 	a.refresh()
-}
-
-// reloadHistory reads the newest translations for the Reading tab.
-func (a *app) reloadHistory() {
-	if a.store == nil {
-		return
-	}
-	entries, err := a.store.recentTranslations(50)
-	if err != nil {
-		return
-	}
-	a.mu.Lock()
-	a.history = entries
-	a.mu.Unlock()
 }
 
 // reloadStats recounts the Stats tab.

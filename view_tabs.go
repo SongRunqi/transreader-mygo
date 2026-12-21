@@ -128,44 +128,6 @@ func (a *app) vocabView(c *ui.Context, pal palette) {
 	})
 }
 
-// readingView lists the translations made before, newest first.
-func (a *app) readingView(c *ui.Context, pal palette) {
-	entries := a.history
-	ui.Scroll(c).Grow(1).Children(func() {
-		ui.Column(c).Padding(12, 10).Gap(14).MaxWidth(900).AlignSelf(ui.Center).FillWidth().
-			Children(func() {
-				ui.Text(c, "阅读记录").FontSize(16).FontWeight(600).TextColor(pal.text)
-				if len(entries) == 0 {
-					ui.Column(c).Padding(60, 20).Gap(8).AlignItems(ui.Center).Children(func() {
-						ui.Icon(c, iconJournal).FontSize(48).TextColor(pal.muted.Alpha(0.3))
-						ui.Text(c, "暂无阅读记录").FontSize(16).TextColor(pal.muted)
-						ui.Text(c, "翻译内容将自动保存在这里").FontSize(13).TextColor(pal.muted)
-					})
-					return
-				}
-				for _, entry := range entries {
-					ui.Column(c).Gap(6).Padding(0, 0, 16, 0).
-						BorderWidth(0, 0, 1, 0).BorderColor(pal.border).
-						Children(func() {
-							ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-								ui.Text(c, entry.Timestamp.Format("01-02 15:04")).FontSize(11).TextColor(pal.muted)
-								if entry.App != "" {
-									ui.Text(c, entry.App).FontSize(11).TextColor(pal.muted.Alpha(0.7))
-								}
-								ui.Spacer(c)
-								ui.Text(c, fmt.Sprintf("%d 句 · %dms", len(entry.Sentences), entry.ElapsedMS)).
-									FontSize(11).TextColor(pal.muted.Alpha(0.7))
-							})
-							for _, s := range entry.Sentences {
-								ui.Text(c, s.EN).Font(fontSerif).FontSize(13).TextColor(pal.text).Selectable()
-								ui.Text(c, s.ZH).FontSize(12).TextColor(pal.muted).Selectable()
-							}
-						})
-				}
-			})
-	})
-}
-
 // statsView counts what the user translated.
 func (a *app) statsView(c *ui.Context, pal palette) {
 	s := a.stats
