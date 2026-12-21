@@ -299,33 +299,44 @@ func (a *app) renderTree(c *ui.Context, pal palette, chunks []Chunk, path string
 	}
 }
 
+// treeLine is the height of one line of the tree. The role label, the
+// toggle and the text all take it, so they sit on one centre line.
+const treeLine = 20.0
+
 // nodeSpans builds the inline text of a node: its role label, the English and
-// the Chinese, each in the size and color the page gave it.
+// the Chinese, each in the size and color the page gave it. A parallel
+// group's parts still draw this way, inline, as one wrapping line.
 func nodeSpans(pal palette, ch Chunk, depth int, extra string) []ui.Span {
-	tag := roleSpan(pal, ch.Role, depth)
-	size := float32(12)
-	weight := 0
-	padY := float32(1)
-	if depth == 0 {
-		size, weight, padY = 13, 500, 2
-	}
 	spans := make([]ui.Span, 0, 4)
-	if tag != nil {
+	if tag := roleSpan(pal, ch.Role, depth); tag != nil {
 		spans = append(spans, *tag)
 	}
+	return append(spans, textSpans(pal, ch, depth, extra)...)
+}
+
+// textSpans is a node's English and Chinese, without its role.
+func textSpans(pal palette, ch Chunk, depth int, extra string) []ui.Span {
+	size, weight := nodeTextSize(depth)
+	spans := make([]ui.Span, 0, 3)
 	if ch.EN != "" {
-		spans = append(spans, ui.Span{
-			Text: ch.EN + extra, Size: size, Weight: weight, Color: pal.text,
-		})
-		spans = append(spans, ui.Span{Text: " ", Size: size})
+		spans = append(spans,
+			ui.Span{Text: ch.EN + extra, Size: size, Weight: weight, Color: pal.text},
+			ui.Span{Text: " ", Size: size})
 	} else if extra != "" {
 		spans = append(spans, ui.Span{Text: extra, Size: size, Color: pal.text})
 	}
 	if ch.ZH != "" {
-		spans = append(spans, ui.Span{Text: ch.ZH + " ", Size: 11, Color: pal.muted.Alpha(0.45)})
+		spans = append(spans, ui.Span{Text: ch.ZH, Size: 11, Weight: 500, Color: pal.muted.Alpha(0.74)})
 	}
-	_ = padY
 	return spans
+}
+
+// nodeTextSize is the English's size and weight at a depth of the tree.
+func nodeTextSize(depth int) (float32, int) {
+	if depth == 0 {
+		return 13, 500
+	}
+	return 12, 0
 }
 
 // roleSpan is the tinted pill of a top-level role, or the gray hint below it.
@@ -343,40 +354,75 @@ func roleSpan(pal palette, role string, depth int) *ui.Span {
 	return &ui.Span{Text: "(" + role + ") ", Size: 10, Color: pal.muted.Alpha(0.6)}
 }
 
-// leaf draws a chunk without children as one line of inline text. Under the
-// pointer it takes the tint of its role, so the parts of the sentence show
-// themselves as they are read.
-func (a *app) leaf(c *ui.Context, pal palette, ch Chunk, depth int, top bool, extra string) {
-	line := ui.RichText(c, nodeSpans(pal, ch, depth, extra)...).
-		LineHeight(1.6).Radius(4)
+// roleLabel draws a node's role as an element of its own, a line tall, so
+// it centres on the text beside it: the tinted pill at the top level, the
+// gray hint below it.
+func roleLabel(c *ui.Context, pal palette, role string, depth int) {
+	if role == "" {
+		return
+	}
 	if depth == 0 {
-		line.Padding(2, 2)
+		col, _ := pal.roleColor(role)
+		ui.Text(c, role).FontSize(10).FontWeight(500).LineHeight(treeLine/10).
+			TextColor(col).Background(col.Alpha(0.15)).Radius(3).Padding(0, 6).Shrink(0)
+		return
+	}
+	ui.Text(c, "("+role+")").FontSize(10).LineHeight(treeLine / 10).
+		TextColor(pal.muted.Alpha(0.6)).Shrink(0)
+}
+
+// nodeText is a node's English and Chinese, wrapping in what is left of its
+// row, on lines as tall as the role's.
+func nodeText(c *ui.Context, pal palette, ch Chunk, depth int, extra string) {
+	spans := textSpans(pal, ch, depth, extra)
+	if len(spans) == 0 {
+		return
+	}
+	size, _ := nodeTextSize(depth)
+	ui.RichText(c, spans...).FontSize(size).LineHeight(treeLine / size).Grow(1).Shrink(1)
+}
+
+// treeRow is the row of one node: its role, then what follows it, centred
+// on one line.
+func treeRow(c *ui.Context, depth int, top bool) ui.Element {
+	row := ui.Row(c).AlignItems(ui.Center).Gap(6).Radius(4)
+	if depth == 0 {
+		row.Padding(2, 2)
 	} else {
-		line.Padding(1, 2)
+		row.Padding(1, 2)
 	}
-	if line.Hovered() {
-		line.Background(roleTint(pal, ch.Role, depth))
+	if top {
+		row.Padding(3, 2, 0, 2).
+			BorderWidth(1, 0, 0, 0).
+			BorderColor(ui.RGBA(128, 128, 128, 0.05))
 	}
+	return row
+}
+
+// leaf draws a chunk without children as one row: its role, then its
+// English and Chinese.
+func (a *app) leaf(c *ui.Context, pal palette, ch Chunk, depth int, top bool, extra string) {
+	row := treeRow(c, depth, top)
+	row.Children(func() {
+		roleLabel(c, pal, ch.Role, depth)
+		nodeText(c, pal, ch, depth, extra)
+	})
 	// A piece of the tree explains itself on a double click, which is how a
 	// phrase of the sentence is asked about without dragging over it.
 	if a.drawSentence != nil {
-		line.ContextMenu(func(m *ui.Menu) {
+		row.ContextMenu(func(m *ui.Menu) {
 			if m.Item("问 AI：解释这段").Chosen() {
 				a.explainChunk(ch, extra)
 			}
 		})
-		if line.DoubleClicked() {
+		if row.DoubleClicked() {
 			a.explainChunk(ch, extra)
 		}
 	}
-	if top {
-		line.Padding(3, 2, 0, 2).
-			BorderWidth(1, 0, 0, 0).
-			BorderColor(ui.RGBA(128, 128, 128, 0.05))
-	}
 }
 
-// branch is a chunk with children: a header line that opens and closes it.
+// branch is a chunk with children: a header row that opens and closes it,
+// with the toggle right after the role so the roles start in line.
 func (a *app) branch(c *ui.Context, pal palette, ch Chunk, key string, depth int, top bool, extra string) {
 	expanded := depth < 2 && !(a.treeFoldTop && depth == 0)
 	if v, ok := a.collapsed[key]; ok {
@@ -384,50 +430,31 @@ func (a *app) branch(c *ui.Context, pal palette, ch Chunk, key string, depth int
 	}
 
 	ui.Column(c).Children(func() {
-		// The header: the toggle, the role, and — when closed — the text it
-		// stands for, as the page showed it.
-		spans := []ui.Span{{
-			Text:  map[bool]string{true: "▼ ", false: "▶ "}[expanded],
-			Size:  9,
-			Color: pal.muted.Alpha(0.35),
-		}}
-		if tag := roleSpan(pal, ch.Role, depth); tag != nil {
-			spans = append(spans, *tag)
-		}
-		if !expanded {
-			size := float32(12)
-			if depth == 0 {
-				size = 13
-			}
-			if ch.EN != "" {
-				spans = append(spans,
-					ui.Span{Text: ch.EN + extra, Size: size, Color: pal.text},
-					ui.Span{Text: " ", Size: size})
-			}
-			if ch.ZH != "" {
-				zh := ui.Span{Text: ch.ZH, Size: 11, Color: pal.muted.Alpha(0.45)}
-				if a.treeFoldTop && ch.EN == "" {
+		header := treeRow(c, depth, top).Cursor(ui.CursorPointer)
+		header.Children(func() {
+			roleLabel(c, pal, ch.Role, depth)
+			ui.Text(c, map[bool]string{true: "▼", false: "▶"}[expanded]).
+				FontSize(9).LineHeight(treeLine / 9).
+				TextColor(pal.muted.Alpha(0.5)).Shrink(0)
+			// Closed, the header also says what it stands for, as the page
+			// showed it.
+			if !expanded {
+				folded := ch
+				if a.treeFoldTop && ch.EN == "" && ch.ZH != "" {
 					// The card folds its parts from the start: the meaning is
 					// all such a line says, so it reads as text, not a hint.
-					spans = append(spans, ui.Span{Text: " ", Size: 12})
-					zh.Size, zh.Color = 12, pal.muted
+					ui.Text(c, ch.ZH).FontSize(12).LineHeight(treeLine / 12).
+						TextColor(pal.muted).Grow(1).Shrink(1)
+				} else {
+					nodeText(c, pal, folded, depth, extra)
 				}
-				spans = append(spans, zh)
 			}
+		})
+		label := "展开" + ch.Role
+		if expanded {
+			label = "收起" + ch.Role
 		}
-		header := ui.RichText(c, spans...).LineHeight(1.6).
-			Padding(1, 2).Radius(3).Cursor(ui.CursorPointer)
-		if depth == 0 {
-			header.Padding(2, 2)
-		}
-		if top {
-			header.Padding(3, 2, 0, 2).
-				BorderWidth(1, 0, 0, 0).
-				BorderColor(ui.RGBA(128, 128, 128, 0.05))
-		}
-		if header.Hovered() {
-			header.Background(roleTint(pal, ch.Role, depth).Mix(ui.RGBA(128, 128, 128, 0.04), 0.5))
-		}
+		header.Label(label)
 		if header.Clicked() {
 			a.collapsed[key] = expanded
 		}
@@ -452,33 +479,29 @@ func (a *app) branch(c *ui.Context, pal palette, ch Chunk, key string, depth int
 // as they did on the page.
 func (a *app) parallelInline(c *ui.Context, pal palette, ch Chunk, key string, depth int, top bool) {
 	ui.Column(c).Children(func() {
-		header := ui.RichText(c, nodeSpans(pal, Chunk{Role: ch.Role}, depth, "")...).
-			LineHeight(1.6).Padding(1, 2)
-		if top {
-			header.Padding(3, 2, 0, 2).
-				BorderWidth(1, 0, 0, 0).
-				BorderColor(ui.RGBA(128, 128, 128, 0.05))
-		}
+		treeRow(c, depth, top).Children(func() {
+			roleLabel(c, pal, ch.Role, depth)
+		})
 		rule := ui.RGBA(128, 128, 128, 0.10)
 		if depth == 0 {
 			if col, ok := pal.roleColor(ch.Role); ok {
 				rule = col.Alpha(0.4)
 			}
 		}
-		ui.Row(c).Wrap().AlignItems(ui.Baseline).Gap(6).
+		ui.Row(c).Wrap().AlignItems(ui.Center).Gap(6).
 			MarginStart(14).PaddingStart(10).PaddingY(1).
 			BorderWidth(0, 0, 0, 1.5).BorderColor(rule).
 			Children(func() {
 				for i, child := range ch.Children {
 					if isConjunction(child) {
-						ui.Text(c, child.EN).FontSize(11).TextColor(pal.muted.Alpha(0.5))
+						ui.Text(c, child.EN).FontSize(11).LineHeight(treeLine / 11).
+							TextColor(pal.muted.Alpha(0.5))
 						continue
 					}
-					item := ui.RichText(c, nodeSpans(pal, child, depth+1, "")...).
-						LineHeight(1.6).Key(fmt.Sprintf("%s/p%d", key, i))
-					if item.Hovered() {
-						item.Background(roleTint(pal, child.Role, depth+1))
-					}
+					size, _ := nodeTextSize(depth + 1)
+					ui.RichText(c, nodeSpans(pal, child, depth+1, "")...).
+						FontSize(size).LineHeight(treeLine / size).
+						Key(fmt.Sprintf("%s/p%d", key, i))
 				}
 			})
 	})
@@ -494,17 +517,6 @@ func (a *app) explainChunk(ch Chunk, extra string) {
 		return
 	}
 	a.openExplain(a.drawItem, a.drawSentence, a.drawIndex, text)
-}
-
-// roleTint is the wash a node takes under the pointer: its role's colour at
-// the top level, a neutral gray below it, as the page highlighted them.
-func roleTint(pal palette, role string, depth int) ui.Color {
-	if depth == 0 {
-		if col, ok := pal.roleColor(role); ok {
-			return col.Alpha(0.12)
-		}
-	}
-	return ui.RGBA(128, 128, 128, 0.07)
 }
 
 // isPunctOnly reports whether a chunk holds nothing but punctuation.

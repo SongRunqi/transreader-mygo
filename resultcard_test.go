@@ -1,6 +1,8 @@
 package main
 
 import (
+	"image"
+	"image/color"
 	"strings"
 	"testing"
 	"time"
@@ -372,24 +374,28 @@ func TestCardBounds(t *testing.T) {
 func TestResultCardFoldsTreeParts(t *testing.T) {
 	a := textCardApp(t)
 	tt := ui.NewTester(a.resultCardView, cardTextW+2*cardShadowPad, cardMaxH+2*cardShadowPad)
-	if !tt.HasText("▶ 表语 不是赢而是学习") {
-		t.Errorf("the 表语 part is not folded with its meaning: %q", tt.Texts())
+	// The role, then its toggle, then its meaning, each an element of the
+	// header row so they centre on one line.
+	for _, want := range []string{"展开表语", "表语", "▶", "不是赢而是学习"} {
+		if !tt.HasText(want) {
+			t.Errorf("the 表语 part is not folded with its meaning (%q missing): %q", want, tt.Texts())
+		}
 	}
-	if tt.HasText("(不定式) not to win 不是赢 ") {
+	if tt.HasText("not to win 不是赢") {
 		t.Errorf("a folded part shows its children: %q", tt.Texts())
 	}
-	if err := tt.Click("▶ 表语 不是赢而是学习"); err != nil {
+	if err := tt.Click("展开表语"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if !tt.HasText("(不定式) not to win 不是赢 ") {
+	if !tt.HasText("not to win 不是赢") || !tt.HasText("(不定式)") || !tt.HasText("▼") {
 		t.Errorf("the part did not open: %q", tt.Texts())
 	}
 
 	// The main window's tree still starts open.
 	a.items[0].Source = "paste"
 	tm := ui.NewTester(a.view, 900, 700)
-	if !tm.HasText("(不定式) but to learn 而是学习 ") {
+	if !tm.HasText("but to learn 而是学习") {
 		t.Errorf("the main window's tree is folded too: %q", tm.Texts())
 	}
 }
@@ -485,7 +491,7 @@ func TestResultCardTreeOpensWhenSet(t *testing.T) {
 	a := textCardApp(t)
 	a.cfg.CardTreeExpanded = true
 	tt := ui.NewTester(a.resultCardView, cardTextW+2*cardShadowPad, cardMaxH+2*cardShadowPad)
-	if !tt.HasText("(不定式) not to win 不是赢 ") {
+	if !tt.HasText("not to win 不是赢") {
 		t.Errorf("the tree is folded with the setting on: %q", tt.Texts())
 	}
 
@@ -493,7 +499,7 @@ func TestResultCardTreeOpensWhenSet(t *testing.T) {
 	part.done = false
 	a.card.Item.Status = "loading"
 	tt.Frame()
-	if !tt.HasText("(不定式) not to win 不是赢 ") {
+	if !tt.HasText("not to win 不是赢") {
 		t.Errorf("the tree is folded while it streams: %q", tt.Texts())
 	}
 }
@@ -729,5 +735,54 @@ func TestResultCardPanelIsClear(t *testing.T) {
 	mid := img.RGBAAt(b.Min.X+b.Dx()/2, b.Min.Y+cardShadowPad+20)
 	if mid.A == 0 {
 		t.Error("the card is not painted")
+	}
+}
+
+// TestResultCardTreeRowsShareOneLine checks a folded part's header: the role,
+// then its toggle right after it, then its meaning, centred on one line, and
+// that nothing washes a part's row under the pointer.
+func TestResultCardTreeRowsShareOneLine(t *testing.T) {
+	a := textCardApp(t)
+	tt := ui.NewTester(a.resultCardView, cardTextW+2*cardShadowPad, cardMaxH+2*cardShadowPad)
+	role, ok1 := tt.Find("表语")
+	arrow, ok2 := tt.Find("▶")
+	zh, ok3 := tt.Find("不是赢而是学习")
+	if !ok1 || !ok2 || !ok3 {
+		t.Fatalf("the folded header is missing a piece: %q", tt.Texts())
+	}
+	if !(role.X < arrow.X && arrow.X < zh.X) {
+		t.Errorf("the toggle is not between the role and its meaning: role %v, toggle %v, meaning %v", role, arrow, zh)
+	}
+	mid := func(r ui.Rect) float32 { return r.Y + r.H/2 }
+	for name, r := range map[string]ui.Rect{"toggle": arrow, "meaning": zh} {
+		if d := mid(r) - mid(role); d > 1 || d < -1 {
+			t.Errorf("the %s is %.1f off the role's centre line", name, d)
+		}
+	}
+	if role.H != zh.H {
+		t.Errorf("the role is %.1f tall and its meaning %.1f: they should share a line height", role.H, zh.H)
+	}
+
+	before := tt.Image()
+	scale := float32(before.Bounds().Dx()) / float32(cardTextW+2*cardShadowPad)
+	px := func(img *image.RGBA, x, y float32) color.RGBA {
+		return img.RGBAAt(int(x*scale), int(y*scale))
+	}
+	probeX, probeY := zh.X+zh.W+20, mid(zh)
+	was := px(before, probeX, probeY)
+	tt.Move(probeX, probeY)
+	tt.Frame()
+	if now := px(tt.Image(), probeX, probeY); now != was {
+		t.Errorf("the row is washed under the pointer: %v became %v", was, now)
+	}
+}
+
+// TestTreeGlossIsReadable checks the weight and strength of a part's Chinese.
+func TestTreeGlossIsReadable(t *testing.T) {
+	pal := paletteFor(false)
+	spans := textSpans(pal, Chunk{Role: "主语", EN: "The goal", ZH: "目标"}, 0, "")
+	zh := spans[len(spans)-1]
+	if zh.Text != "目标" || zh.Weight != 500 || zh.Color != pal.muted.Alpha(0.74) {
+		t.Errorf("the Chinese is %+v", zh)
 	}
 }
