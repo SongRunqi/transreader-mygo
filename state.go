@@ -93,6 +93,7 @@ type app struct {
 
 	mu           sync.Mutex
 	items        []*item // newest first
+	compose      composerState
 	tab          int
 	pinned       bool
 	themeMode    int // 0 follows the system, 1 light, 2 dark
@@ -187,6 +188,7 @@ func newApp(cfg *config.Config) *app {
 		cfg:       cfg,
 		collapsed: map[string]bool{},
 		cancels:   map[int64]context.CancelFunc{},
+		compose:   composerState{at: -1},
 	}
 }
 
@@ -404,21 +406,21 @@ func (a *app) run(it *item) {
 
 // lookUpWord looks a word up and shows it at the top of the results.
 func (a *app) lookUpWord(word, appName, url string) *item {
-	return a.startLookup(word, appName, url, false)
+	return a.startLookup(word, appName, url, "selection", false)
 }
 
 // lookUpWordInCard looks a word up for the result card, leaving the window
 // where it is.
 func (a *app) lookUpWordInCard(word, appName, url string) *item {
-	return a.startLookup(word, appName, url, true)
+	return a.startLookup(word, appName, url, "selection", true)
 }
 
-func (a *app) startLookup(word, appName, url string, inCard bool) *item {
+func (a *app) startLookup(word, appName, url, source string, inCard bool) *item {
 	it := &item{
 		ID:        time.Now().UnixNano(),
 		Kind:      kindWord,
 		Text:      word,
-		Source:    "selection",
+		Source:    source,
 		SourceApp: appName,
 		SourceURL: url,
 		Started:   time.Now(),

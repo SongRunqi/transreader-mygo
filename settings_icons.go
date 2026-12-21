@@ -36,6 +36,12 @@ var lineInfoSVG []byte
 //go:embed icons/line-plus.svg
 var linePlusSVG []byte
 
+//go:embed icons/line-arrow-up.svg
+var lineArrowUpSVG []byte
+
+//go:embed icons/line-capture.svg
+var lineCaptureSVG []byte
+
 //go:embed icons/line-x.svg
 var lineXSVG []byte
 
@@ -58,6 +64,8 @@ var (
 	lineIconGlobe    = ui.MustParseSVG(lineGlobeSVG)
 	lineIconInfo     = ui.MustParseSVG(lineInfoSVG)
 	lineIconPlus     = ui.MustParseSVG(linePlusSVG)
+	lineIconArrowUp  = ui.MustParseSVG(lineArrowUpSVG)
+	lineIconCapture  = ui.MustParseSVG(lineCaptureSVG)
 	lineIconX        = ui.MustParseSVG(lineXSVG)
 	lineIconEye      = ui.MustParseSVG(lineEyeSVG)
 	lineIconEyeOff   = ui.MustParseSVG(lineEyeOffSVG)
