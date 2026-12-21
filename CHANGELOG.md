@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- AI 服务商支持两种接口格式：OpenAI 兼容（/chat/completions）和 Anthropic（/v1/messages），每家服务商可单独切换，也可以填自己的接口地址；新增 Anthropic（Claude）和「自定义」服务商
+- 新增 DeepL 翻译引擎：DeepL 逐句翻译，译文先出来，AI 服务商随后补上语法分析；没配 AI 时只显示译文，语法分析失败时译文照常保留
+- 支持多个 DeepL API Key：按顺序使用，一个额度用完自动换下一个，全部用完才失败；结果页工具栏和设置页实时显示剩余额度，点击可刷新
 - 划词结果卡不再闪烁：卡片放在一块固定大小的透明面板里，随译文变长只在面板内长高，不再每长一行就改一次窗口大小；再次打开时等新卡片画好才显示，不会先闪一下上一张卡
 - 支持 Windows：原生模块新增 Rust 实现（UI Automation 取词与改写、SendInput 输入、剪贴板、框选截图、Windows OCR），朗读改用应用内播放与系统语音，默认快捷键为 Ctrl+Alt+字母；macOS 行为不变
 

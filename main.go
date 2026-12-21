@@ -44,6 +44,11 @@ func runGUI() {
 	}
 	a := newApp(cfg)
 	a.client = client
+	// DeepL's usage shows in the window: redraw it when a key's changes.
+	deeplKeys.onChange = a.refresh
+	if cfg.useDeepL() {
+		go a.refreshDeepLUsage(0)
+	}
 	if updaterReady {
 		// The settings page shows when a check found a version: redraw it
 		// when the updater's state changes in the background.

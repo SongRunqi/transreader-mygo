@@ -547,6 +547,7 @@ func (a *app) cardTextBody(c *ui.Context, pal palette, card *resultCard) {
 		ids[i] = &part.s
 	}
 	status, errText, retrying := it.Status, it.Err, it.retrying
+	analyzing, note := it.analyzing, it.Note
 	grammarHidden := a.cfg.CardGrammarHidden
 	treeOpen := a.cfg.CardTreeExpanded
 	a.mu.Unlock()
@@ -570,7 +571,7 @@ func (a *app) cardTextBody(c *ui.Context, pal palette, card *resultCard) {
 		plan.pending = nil
 	}
 	total := len(parts) + len(plan.pending)
-	a.cardStatusRow(c, pal, status, retrying, len(doneEN), total)
+	a.cardStatusRow(c, pal, status, retrying, analyzing, len(doneEN), total)
 
 	a.cardBody(c, pal, 8, func() {
 		for j := 0; j < total; j++ {
@@ -588,6 +589,9 @@ func (a *app) cardTextBody(c *ui.Context, pal palette, card *resultCard) {
 				en = plan.pending[j-len(parts)]
 			}
 			a.cardSentence(c, pal, it, part, id, en, j, status, grammarHidden, treeOpen)
+		}
+		if note != "" {
+			ui.Text(c, note).FontSize(12).LineHeight(1.5).TextColor(pal.muted).Margin(2, 0, 0, 0)
 		}
 		if status == "error" && errText != "" {
 			msg := "翻译失败：" + errText
@@ -608,13 +612,16 @@ func (a *app) cardTextBody(c *ui.Context, pal palette, card *resultCard) {
 // got, and the close mark. The row keeps its height whatever it says, and
 // the progress fades out when the translation ends rather than taking the
 // row's shape with it.
-func (a *app) cardStatusRow(c *ui.Context, pal palette, status string, retrying bool, done, total int) {
+func (a *app) cardStatusRow(c *ui.Context, pal palette, status string, retrying, analyzing bool, done, total int) {
 	ui.Row(c).AlignItems(ui.Center).Gap(8).Height(28).Children(func() {
 		ui.Text(c, "译文").FontSize(12).FontWeight(600).TextColor(pal.muted)
 		if status == "loading" {
 			label, col := "翻译中…", pal.muted.Alpha(0.8)
 			if total > 1 {
 				label = fmt.Sprintf("翻译中 · 第 %d/%d 句", min(done+1, total), total)
+			}
+			if analyzing {
+				label = "语法分析中…"
 			}
 			if retrying {
 				label, col = "连接断开，正在重试…", pal.orange

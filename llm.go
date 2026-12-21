@@ -160,8 +160,33 @@ func (c *chatClient) stream(ctx context.Context, cfg *Config, system, user strin
 	return err
 }
 
-// streamOnce is one request of stream.
+// streamOnce is one request of stream, in the API format the provider is
+// set to.
 func (c *chatClient) streamOnce(ctx context.Context, cfg *Config, system, user string, onDelta func(string)) error {
+	if strings.TrimSpace(cfg.baseURL()) == "" {
+		return fmt.Errorf("还没填 %s 的接口地址", cfg.provider().Name)
+	}
+	if cfg.model() == "" {
+		return fmt.Errorf("还没填 %s 的模型", cfg.provider().Name)
+	}
+	if cfg.apiFormat() == formatAnthropic {
+		return c.streamAnthropic(ctx, cfg, system, user, onDelta)
+	}
+	return c.streamOpenAI(ctx, cfg, system, user, onDelta)
+}
+
+// openAIEndpoint is the chat completions URL under a base URL, which may
+// already be the full endpoint.
+func openAIEndpoint(base string) string {
+	base = strings.TrimRight(strings.TrimSpace(base), "/")
+	if strings.HasSuffix(base, "/chat/completions") {
+		return base
+	}
+	return base + "/chat/completions"
+}
+
+// streamOpenAI is one request to an OpenAI-compatible chat completions API.
+func (c *chatClient) streamOpenAI(ctx context.Context, cfg *Config, system, user string, onDelta func(string)) error {
 	req0 := chatRequest{
 		Model: cfg.model(),
 		Messages: []chatMessage{
@@ -171,15 +196,14 @@ func (c *chatClient) streamOnce(ctx context.Context, cfg *Config, system, user s
 		Stream: true,
 		Temp:   0.3,
 	}
-	if cfg.ThinkingDisabled() && strings.HasPrefix(strings.ToLower(cfg.provider().BaseURL), "https://api.deepseek.com") {
+	if cfg.ThinkingDisabled() && strings.HasPrefix(strings.ToLower(cfg.baseURL()), "https://api.deepseek.com") {
 		req0.Thinking = &thinking{Type: "disabled"}
 	}
 	body, err := json.Marshal(req0)
 	if err != nil {
 		return err
 	}
-	endpoint := strings.TrimRight(cfg.provider().BaseURL, "/") + "/chat/completions"
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, openAIEndpoint(cfg.baseURL()), bytes.NewReader(body))
 	if err != nil {
 		return err
 	}

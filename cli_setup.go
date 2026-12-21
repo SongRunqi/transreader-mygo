@@ -277,6 +277,10 @@ func cmdDoctor(c *cliContext, args []string) (any, []string, error) {
 		"provider":      cfg.providerName(),
 		"model":         cfg.model(),
 		"apiKeyPresent": cfg.apiKey() != "",
+		"apiFormat":     cfg.apiFormat(),
+		"baseURL":       cfg.baseURL(),
+		"engine":        cfg.Engine,
+		"deeplKeys":     len(cfg.DeepLKeys),
 		"dbPath":        filepath.Join(configDir(), "translations.db"),
 		"writingReview": cfg.WritingReviewEnabled,
 		"cli":           cliInfo,
@@ -284,7 +288,12 @@ func cmdDoctor(c *cliContext, args []string) (any, []string, error) {
 	if !cfg.WritingReviewEnabled {
 		warnings = append(warnings, "写作纠错记录未开启，语法诊断会少一类证据")
 	}
-	if cfg.apiKey() == "" {
+	switch {
+	case cfg.useDeepL() && len(cfg.DeepLKeys) == 0:
+		warnings = append(warnings, "翻译引擎是 DeepL，但还没有 DeepL API Key")
+	case cfg.useDeepL() && cfg.apiKey() == "":
+		warnings = append(warnings, "未配置 AI 服务商的 API Key：DeepL 只给译文，没有语法分析")
+	case cfg.apiKey() == "":
 		warnings = append(warnings, "未配置 API Key：可以读历史、讲解、出题，但不能新翻译")
 	}
 	if found, err := exec.LookPath("transreader"); err == nil {

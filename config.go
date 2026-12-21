@@ -9,20 +9,45 @@ import (
 	"time"
 )
 
-// Provider is a translation service TransReader talks to over an
-// OpenAI-compatible chat completions API.
+// API formats a provider can be spoken to in: OpenAI's chat completions, or
+// Anthropic's Messages API. Most providers serve both, each at its own URL.
+const (
+	formatOpenAI    = "openai"
+	formatAnthropic = "anthropic"
+)
+
+// Provider is a model service TransReader talks to.
 type Provider struct {
-	Name    string
-	BaseURL string
-	Model   string
+	Name string
+	// BaseURL is where its OpenAI-compatible API is, and AnthropicURL where
+	// its Anthropic-compatible one is; empty when it has none.
+	BaseURL      string
+	Model        string
+	AnthropicURL string
+	// Format is the API format used until the reader picks another.
+	Format string
 }
 
 var providers = map[string]Provider{
-	"deepseek": {"DeepSeek", "https://api.deepseek.com/v1", "deepseek-chat"},
-	"minimax":  {"MiniMax", "https://api.minimax.chat/v1", "MiniMax-M2.5"},
-	"glm":      {"GLM", "https://open.bigmodel.cn/api/paas/v4", "glm-4-flash"},
-	"kimi":     {"Kimi", "https://api.moonshot.cn/v1", "moonshot-v1-auto"},
+	"deepseek":  {"DeepSeek", "https://api.deepseek.com/v1", "deepseek-chat", "https://api.deepseek.com/anthropic", formatOpenAI},
+	"minimax":   {"MiniMax", "https://api.minimax.chat/v1", "MiniMax-M2.5", "https://api.minimax.cn/anthropic", formatOpenAI},
+	"glm":       {"GLM", "https://open.bigmodel.cn/api/paas/v4", "glm-4-flash", "https://open.bigmodel.cn/api/anthropic", formatOpenAI},
+	"kimi":      {"Kimi", "https://api.moonshot.cn/v1", "moonshot-v1-auto", "https://api.moonshot.cn/anthropic", formatOpenAI},
+	"anthropic": {"Anthropic", "https://api.anthropic.com/v1", "claude-opus-5-5", "https://api.anthropic.com", formatAnthropic},
+	// custom is any other service: the reader gives its address, format and
+	// model.
+	"custom": {"自定义", "", "", "", formatOpenAI},
 }
+
+// providerOrder is the order the settings page lists the providers in.
+var providerOrder = []string{"deepseek", "minimax", "glm", "kimi", "anthropic", "custom"}
+
+// Translation engines: "ai" has the model translate and analyse; "deepl"
+// has DeepL translate, and the model only analyse the grammar.
+const (
+	engineAI    = "ai"
+	engineDeepL = "deepl"
+)
 
 var defaultShortcuts = map[string]string{
 	"capture_translate": shortcutMods + "+t",
@@ -53,9 +78,20 @@ var shortcutSettings = []struct {
 // Config mirrors the config.json the Python version writes, so both read the
 // same file in ~/.transreader.
 type Config struct {
-	Provider          string            `json:"provider"`
-	APIKeys           map[string]string `json:"api_keys"`
-	CustomModels      map[string]string `json:"custom_models"`
+	Provider     string            `json:"provider"`
+	APIKeys      map[string]string `json:"api_keys"`
+	CustomModels map[string]string `json:"custom_models"`
+	// APIFormats is the API format picked per provider ("openai" or
+	// "anthropic"); a provider not in it uses its own default.
+	APIFormats map[string]string `json:"api_formats"`
+	// BaseURLs is an address the reader gave per provider, used in place of
+	// the built-in one for the format picked.
+	BaseURLs map[string]string `json:"base_urls"`
+	// Engine is what translates: "ai" or "deepl".
+	Engine string `json:"translate_engine"`
+	// DeepLKeys are the DeepL API keys, tried in order: one whose quota is
+	// used up hands over to the next.
+	DeepLKeys         []string          `json:"deepl_api_keys"`
 	DisplayMode       string            `json:"display_mode"`
 	RequestTimeout    int               `json:"request_timeout"`
 	SystemPrompt      *string           `json:"system_prompt"`
@@ -124,6 +160,9 @@ func loadConfig() *Config {
 		Provider:          "deepseek",
 		APIKeys:           map[string]string{},
 		CustomModels:      map[string]string{},
+		APIFormats:        map[string]string{},
+		BaseURLs:          map[string]string{},
+		Engine:            engineAI,
 		DisplayMode:       "read",
 		RequestTimeout:    120,
 		ProxyType:         "http",
@@ -145,6 +184,16 @@ func loadConfig() *Config {
 	if cfg.CustomModels == nil {
 		cfg.CustomModels = map[string]string{}
 	}
+	if cfg.APIFormats == nil {
+		cfg.APIFormats = map[string]string{}
+	}
+	if cfg.BaseURLs == nil {
+		cfg.BaseURLs = map[string]string{}
+	}
+	if cfg.Engine != engineDeepL {
+		cfg.Engine = engineAI
+	}
+	cfg.DeepLKeys = cleanKeys(cfg.DeepLKeys)
 	if cfg.AppFilterMode != "exclude" {
 		cfg.AppFilterMode = "include"
 	}
@@ -170,6 +219,10 @@ func (c *Config) save() error {
 	raw["provider"] = c.Provider
 	raw["api_keys"] = c.APIKeys
 	raw["custom_models"] = c.CustomModels
+	raw["api_formats"] = c.APIFormats
+	raw["base_urls"] = c.BaseURLs
+	raw["translate_engine"] = c.Engine
+	raw["deepl_api_keys"] = cleanKeys(c.DeepLKeys)
 	raw["display_mode"] = c.DisplayMode
 	raw["shortcuts"] = c.Shortcuts
 	raw["monitor_enabled"] = c.MonitorEnabled
@@ -221,6 +274,70 @@ func (c *Config) model() string {
 		return m
 	}
 	return c.provider().Model
+}
+
+// apiFormat is the API format the provider in use is spoken to in.
+func (c *Config) apiFormat() string {
+	return c.formatFor(c.providerName())
+}
+
+func (c *Config) formatFor(id string) string {
+	switch c.APIFormats[id] {
+	case formatOpenAI, formatAnthropic:
+		return c.APIFormats[id]
+	}
+	if f := providers[id].Format; f != "" {
+		return f
+	}
+	return formatOpenAI
+}
+
+// baseURL is the address of the provider in use: the one the reader gave,
+// or the built-in one for the format picked.
+func (c *Config) baseURL() string {
+	id := c.providerName()
+	return c.baseURLFor(id, c.formatFor(id))
+}
+
+func (c *Config) baseURLFor(id, format string) string {
+	if u := strings.TrimSpace(c.BaseURLs[id]); u != "" {
+		return u
+	}
+	return defaultBaseURL(id, format)
+}
+
+// defaultBaseURL is the built-in address of a provider in a format.
+func defaultBaseURL(id, format string) string {
+	p := providers[id]
+	if format == formatAnthropic {
+		return p.AnthropicURL
+	}
+	return p.BaseURL
+}
+
+// useDeepL reports whether DeepL translates, the model only analysing.
+func (c *Config) useDeepL() bool { return c.Engine == engineDeepL }
+
+// aiReady reports whether a model can be asked: it has a key, and an
+// address to send it to.
+func (c *Config) aiReady() bool {
+	return strings.TrimSpace(c.apiKey()) != "" && strings.TrimSpace(c.baseURL()) != "" && c.model() != ""
+}
+
+// cleanKeys trims the keys and drops empty and repeated ones, keeping their
+// order.
+func cleanKeys(keys []string) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, k := range keys {
+		k = strings.TrimSpace(k)
+		if k == "" || seen[k] {
+			continue
+		}
+		seen[k] = true
+		out = append(out, k)
+	}
+	return out
 }
 
 func (c *Config) timeout() time.Duration {
