@@ -102,7 +102,7 @@ func (a *app) writingAssist() {
 	}
 
 	var fixed []Sentence
-	err = a.cfg.translateStreamWith(ctx, a.client, text, prompt, func(u StreamUpdate) {
+	err = translateStreamWith(ctx, a.cfg, a.client, text, prompt, func(u StreamUpdate) {
 		switch {
 		case u.Final != nil:
 			fixed = append(fixed, *u.Final)

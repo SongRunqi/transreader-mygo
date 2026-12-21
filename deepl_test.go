@@ -243,7 +243,7 @@ func TestTranslateDeepLThenAnalyse(t *testing.T) {
 		t.Fatal(err)
 	}
 	var updates []StreamUpdate
-	err = cfg.translate(context.Background(), client, "Cats sleep. Dogs run.", func(u StreamUpdate) { updates = append(updates, u) })
+	err = translate(context.Background(), cfg, client, "Cats sleep. Dogs run.", func(u StreamUpdate) { updates = append(updates, u) })
 	if err != nil {
 		t.Fatalf("translate: %v", err)
 	}

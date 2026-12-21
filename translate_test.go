@@ -91,7 +91,7 @@ func TestLiveTranslation(t *testing.T) {
 	}
 	var complete, partial int
 	var last Sentence
-	err = cfg.translateStream(context.Background(), client,
+	err = translateStream(context.Background(), cfg, client,
 		"Attention mechanisms have become essential for most NLP tasks.", func(u StreamUpdate) {
 			if u.Final != nil {
 				complete++

@@ -29,7 +29,7 @@ func TestLiveStreamTiming(t *testing.T) {
 		// Count raw deltas with a direct call, then translate once.
 		ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 		defer cancel()
-		return cfg.translateStream(ctx, client, "Attention mechanisms have become essential for most NLP tasks.",
+		return translateStream(ctx, cfg, client, "Attention mechanisms have become essential for most NLP tasks.",
 			func(u StreamUpdate) {
 				el := time.Since(start)
 				if u.HasEN && firstPartial == 0 && u.EN != "" {

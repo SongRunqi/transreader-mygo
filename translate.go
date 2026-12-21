@@ -42,9 +42,9 @@ type Sentence struct {
 	Explanations []Explanation `json:"explanations,omitempty"`
 }
 
-// systemPrompt picks the prompt for the display mode, letting a custom prompt
+// systemPromptFor picks the prompt for the display mode, letting a custom prompt
 // from the config override both.
-func (c *Config) systemPrompt() string {
+func systemPromptFor(c *Config) string {
 	if c.SystemPrompt != nil && strings.TrimSpace(*c.SystemPrompt) != "" {
 		return *c.SystemPrompt
 	}
@@ -88,16 +88,16 @@ type StreamUpdate struct {
 }
 
 // translateStream translates text, reporting every step as it arrives.
-func (c *Config) translateStream(ctx context.Context, client *chatClient, text string, onUpdate func(StreamUpdate)) error {
-	return c.translateStreamWith(ctx, client, text, c.systemPrompt(), onUpdate)
+func translateStream(ctx context.Context, c *Config, client *chatClient, text string, onUpdate func(StreamUpdate)) error {
+	return translateStreamWith(ctx, c, client, text, systemPromptFor(c), onUpdate)
 }
 
 // translateStreamWith is translateStream with a prompt of its own, which the
 // writing assist uses: it replaces what the user is editing instead of adding
 // to the reading list.
-func (c *Config) translateStreamWith(ctx context.Context, client *chatClient, text, systemPrompt string, onUpdate func(StreamUpdate)) error {
+func translateStreamWith(ctx context.Context, c *Config, client *chatClient, text, systemPrompt string, onUpdate func(StreamUpdate)) error {
 	p := &streamParser{
-		analysisFirst: c.DisplayMode == "analyze" && systemPrompt == c.systemPrompt(),
+		analysisFirst: c.DisplayMode == "analyze" && systemPrompt == systemPromptFor(c),
 		sources:       splitSourceSentences(text),
 	}
 	return client.stream(ctx, c, systemPrompt, text, 0.3, func(piece string) {
@@ -368,7 +368,7 @@ func unmarshalSentence(raw string, s *Sentence) error {
 // updates as they arrive.
 func translateText(ctx context.Context, cfg *Config, client *chatClient, text string) ([]Sentence, error) {
 	var sentences []Sentence
-	err := cfg.translate(ctx, client, text, func(u StreamUpdate) {
+	err := translate(ctx, cfg, client, text, func(u StreamUpdate) {
 		switch {
 		case u.Final == nil:
 		case u.Revise && u.Idx < len(sentences):

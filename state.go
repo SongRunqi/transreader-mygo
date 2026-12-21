@@ -339,7 +339,7 @@ func (a *app) run(it *item) {
 		// shows is exactly what a translation shows.
 		a.demoStream(it.Text, handle)
 	} else {
-		err = a.cfg.translate(ctx, a.client, it.Text, handle)
+		err = translate(ctx, a.cfg, a.client, it.Text, handle)
 		if a.cfg.useDeepL() {
 			go a.refreshDeepLUsage(20 * time.Second)
 		}

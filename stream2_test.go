@@ -22,7 +22,7 @@ func TestLiveStreamLong(t *testing.T) {
 	last := time.Duration(0)
 	var partials, completes int
 	chunksSeen, tipSeen := 0, 0
-	err := cfg.translateStream(context.Background(), client, text, func(u StreamUpdate) {
+	err := translateStream(context.Background(), cfg, client, text, func(u StreamUpdate) {
 		el := time.Since(start)
 		gap := el - last
 		switch {
