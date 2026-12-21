@@ -11,6 +11,7 @@ import (
 	updaternative "github.com/egoist/mygo/plugins/updater/native"
 	"github.com/egoist/mygo/ui"
 
+	"transreader-go/internal/config"
 	"transreader-go/modules/desktop"
 )
 
@@ -36,17 +37,17 @@ func runGUI() {
 	// installed apps check GitHub releases, and this window offers them.
 	mygo.Use(updaternative.Plugin)
 	updaterReady = true
-	cfg := loadConfig()
+	cfg := config.Load()
 	client, err := newChatClient(cfg)
 	if err != nil {
 		log.Printf("代理设置无效，改用直连：%v", err)
-		client, _ = newChatClient(&Config{ProxyPort: 7890})
+		client, _ = newChatClient(&config.Config{ProxyPort: 7890})
 	}
 	a := newApp(cfg)
 	a.client = client
 	// DeepL's usage shows in the window: redraw it when a key's changes.
 	deeplKeys.onChange = a.refresh
-	if cfg.useDeepL() {
+	if cfg.UseDeepL() {
 		go a.refreshDeepLUsage(0)
 	}
 	if updaterReady {
@@ -58,7 +59,7 @@ func runGUI() {
 	if err != nil {
 		log.Printf("历史记录打不开：%v", err)
 	}
-	a.vocab = newVocab(cfg.vocabPath())
+	a.vocab = newVocab(cfg.VocabPath())
 	if sys, err := desktop.NewSystem(); err == nil {
 		a.desktop = sys
 		a.monitor = newMonitor(a, sys)
@@ -156,12 +157,12 @@ func runGUI() {
 func registerShortcuts(a *app) []string {
 	var failed []string
 	bind := func(action string, fn func()) {
-		if strings.TrimSpace(a.cfg.shortcut(action)) == "" {
+		if strings.TrimSpace(a.cfg.Shortcut(action)) == "" {
 			return // the reader has not given it one
 		}
-		acc, ok := accelerator(a.cfg.shortcut(action))
+		acc, ok := accelerator(a.cfg.Shortcut(action))
 		if !ok {
-			log.Printf("快捷键 %q 无法识别，跳过 %s", a.cfg.shortcut(action), action)
+			log.Printf("快捷键 %q 无法识别，跳过 %s", a.cfg.Shortcut(action), action)
 			failed = append(failed, shortcutLabel(action))
 			return
 		}
@@ -191,7 +192,7 @@ func rebindShortcuts(a *app) []string {
 
 // shortcutLabel is the settings page's name for an action.
 func shortcutLabel(action string) string {
-	for _, sc := range shortcutSettings {
+	for _, sc := range config.ShortcutSettings {
 		if sc.Action == action {
 			return sc.Label
 		}
@@ -288,11 +289,11 @@ func makeTray(a *app) {
 		},
 	}
 	menu := mygo.NewMenu([]*mygo.MenuItem{
-		{Label: "显示窗口", Accelerator: acceleratorOr(a.cfg.shortcut("toggle_window")), Click: func(*mygo.MenuItem, *mygo.Window) { a.focusWindow() }},
+		{Label: "显示窗口", Accelerator: acceleratorOr(a.cfg.Shortcut("toggle_window")), Click: func(*mygo.MenuItem, *mygo.Window) { a.focusWindow() }},
 		mygo.Separator(),
-		{Label: "截取翻译", Accelerator: acceleratorOr(a.cfg.shortcut("capture_translate")), Click: func(*mygo.MenuItem, *mygo.Window) { a.captureTranslate() }},
-		{Label: "写作辅助", Accelerator: acceleratorOr(a.cfg.shortcut("enhance_translate")), Click: func(*mygo.MenuItem, *mygo.Window) { a.writingAssist() }},
-		{Label: "翻译剪贴板", Accelerator: acceleratorOr(a.cfg.shortcut("paste_translate")), Click: func(*mygo.MenuItem, *mygo.Window) { a.translateClipboard() }},
+		{Label: "截取翻译", Accelerator: acceleratorOr(a.cfg.Shortcut("capture_translate")), Click: func(*mygo.MenuItem, *mygo.Window) { a.captureTranslate() }},
+		{Label: "写作辅助", Accelerator: acceleratorOr(a.cfg.Shortcut("enhance_translate")), Click: func(*mygo.MenuItem, *mygo.Window) { a.writingAssist() }},
+		{Label: "翻译剪贴板", Accelerator: acceleratorOr(a.cfg.Shortcut("paste_translate")), Click: func(*mygo.MenuItem, *mygo.Window) { a.translateClipboard() }},
 		mygo.Separator(),
 		monitorItem,
 		mygo.Separator(),

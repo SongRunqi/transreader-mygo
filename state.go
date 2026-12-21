@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
+	"transreader-go/internal/config"
 	"transreader-go/modules/desktop"
 )
 
@@ -62,7 +63,7 @@ type item struct {
 
 // app is the state the window shows.
 type app struct {
-	cfg      *Config
+	cfg      *config.Config
 	client   *chatClient
 	desktop  desktop.System
 	store    *history
@@ -180,7 +181,7 @@ type app struct {
 	treeFoldTop bool
 }
 
-func newApp(cfg *Config) *app {
+func newApp(cfg *config.Config) *app {
 	return &app{
 		cfg:       cfg,
 		collapsed: map[string]bool{},
@@ -267,7 +268,7 @@ func (a *app) prepend(it *item) {
 
 // run translates one item, updating it as sentences stream in.
 func (a *app) run(it *item) {
-	ctx, cancel := context.WithTimeout(context.Background(), a.cfg.timeout())
+	ctx, cancel := context.WithTimeout(context.Background(), a.cfg.Timeout())
 	a.mu.Lock()
 	a.cancels[it.ID] = cancel
 	a.mu.Unlock()
@@ -340,7 +341,7 @@ func (a *app) run(it *item) {
 		a.demoStream(it.Text, handle)
 	} else {
 		err = translate(ctx, a.cfg, a.client, it.Text, handle)
-		if a.cfg.useDeepL() {
+		if a.cfg.UseDeepL() {
 			go a.refreshDeepLUsage(20 * time.Second)
 		}
 	}
@@ -427,7 +428,7 @@ func (a *app) startLookup(word, appName, url string, inCard bool) *item {
 	a.refresh()
 
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), a.cfg.timeout())
+		ctx, cancel := context.WithTimeout(context.Background(), a.cfg.Timeout())
 		defer cancel()
 		result := lookupWord(ctx, a.cfg, a.client, word)
 		a.mu.Lock()

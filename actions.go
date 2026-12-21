@@ -47,7 +47,7 @@ func (a *app) installPopClip() {
 	// well, two bars would come up for one selection.
 	if a.cfg.MonitorEnabled {
 		a.cfg.MonitorEnabled = false
-		_ = a.cfg.save()
+		_ = a.cfg.Save()
 		a.applyMonitorState()
 		a.announce("PopClip 扩展已安装，重启 PopClip 后生效。划词监控已关闭，免得和 PopClip 同时出现；需要时可在设置里打开")
 		return

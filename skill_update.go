@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"transreader-go/internal/apperr"
+	"transreader-go/internal/config"
 )
 
 type skillCheckResult struct {
@@ -135,7 +136,7 @@ func applySkillUpdate(ctx context.Context, opts skillUpdateOptions) (skillUpdate
 	if err != nil {
 		return out, err
 	}
-	tree, err := os.MkdirTemp(configDir(), "skill-extract-")
+	tree, err := os.MkdirTemp(config.Dir(), "skill-extract-")
 	if err != nil {
 		return out, apperr.WithHint("io", "创建临时目录失败："+err.Error(), "")
 	}

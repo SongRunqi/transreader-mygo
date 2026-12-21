@@ -6,13 +6,15 @@ import (
 	"fmt"
 	"strings"
 	"unicode"
+
+	"transreader-go/internal/config"
 )
 
 // translate translates text with the engine the config picks: the model,
 // or DeepL with the model analysing the grammar. Both report the same
 // updates, so the window and the CLI need not know which ran.
-func translate(ctx context.Context, c *Config, client *chatClient, text string, onUpdate func(StreamUpdate)) error {
-	if c.useDeepL() {
+func translate(ctx context.Context, c *config.Config, client *chatClient, text string, onUpdate func(StreamUpdate)) error {
+	if c.UseDeepL() {
 		return translateDeepL(ctx, c, client, text, onUpdate)
 	}
 	return translateStream(ctx, c, client, text, onUpdate)
@@ -29,7 +31,7 @@ func (e *analysisError) Unwrap() error { return e.err }
 // translations at once, and then has the model analyse the grammar of each
 // sentence, keeping DeepL's translation. Without a model configured the
 // translation is all there is.
-func translateDeepL(ctx context.Context, c *Config, client *chatClient, text string, onUpdate func(StreamUpdate)) error {
+func translateDeepL(ctx context.Context, c *config.Config, client *chatClient, text string, onUpdate func(StreamUpdate)) error {
 	sources := splitSentences(text)
 	if len(sources) == 0 {
 		return errors.New("没有要翻译的文字")
@@ -48,7 +50,7 @@ func translateDeepL(ctx context.Context, c *Config, client *chatClient, text str
 	for i := range sources {
 		onUpdate(StreamUpdate{Idx: i, Final: &Sentence{EN: sources[i], ZH: zh[i]}})
 	}
-	if !c.aiReady() {
+	if !c.AIReady() {
 		return nil
 	}
 	// An empty revision says the analysis has begun, before its first word.

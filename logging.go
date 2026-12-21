@@ -5,12 +5,14 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+
+	"transreader-go/internal/config"
 )
 
 // setupLogging writes the app's log to ~/.transreader/app.log, as the Python
 // version did, and keeps it under a few megabytes.
 func setupLogging() {
-	path := filepath.Join(configDir(), "app.log")
+	path := filepath.Join(config.Dir(), "app.log")
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return
 	}

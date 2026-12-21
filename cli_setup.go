@@ -14,6 +14,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"transreader-go/internal/apperr"
+	"transreader-go/internal/config"
 )
 
 type setupOptions struct {
@@ -261,7 +262,7 @@ func cmdDoctor(c *cliContext, args []string) (any, []string, error) {
 	if err := c.parse(fs, args); err != nil {
 		return nil, nil, err
 	}
-	cfg := loadConfig()
+	cfg := config.Load()
 	exe, _ := os.Executable()
 	if resolved, err := filepath.EvalSymlinks(exe); err == nil {
 		exe = resolved
@@ -274,16 +275,16 @@ func cmdDoctor(c *cliContext, args []string) (any, []string, error) {
 	}
 	data := map[string]any{
 		"version":       appVersion(),
-		"configPath":    configPath(),
-		"configExists":  fileExists(configPath()),
-		"provider":      cfg.providerName(),
-		"model":         cfg.model(),
-		"apiKeyPresent": cfg.apiKey() != "",
-		"apiFormat":     cfg.apiFormat(),
-		"baseURL":       cfg.baseURL(),
+		"configPath":    config.Path(),
+		"configExists":  fileExists(config.Path()),
+		"provider":      cfg.ProviderName(),
+		"model":         cfg.Model(),
+		"apiKeyPresent": cfg.APIKey() != "",
+		"apiFormat":     cfg.APIFormat(),
+		"baseURL":       cfg.BaseURL(),
 		"engine":        cfg.Engine,
 		"deeplKeys":     len(cfg.DeepLKeys),
-		"dbPath":        filepath.Join(configDir(), "translations.db"),
+		"dbPath":        filepath.Join(config.Dir(), "translations.db"),
 		"writingReview": cfg.WritingReviewEnabled,
 		"cli":           cliInfo,
 	}
@@ -291,11 +292,11 @@ func cmdDoctor(c *cliContext, args []string) (any, []string, error) {
 		warnings = append(warnings, "写作纠错记录未开启，语法诊断会少一类证据")
 	}
 	switch {
-	case cfg.useDeepL() && len(cfg.DeepLKeys) == 0:
+	case cfg.UseDeepL() && len(cfg.DeepLKeys) == 0:
 		warnings = append(warnings, "翻译引擎是 DeepL，但还没有 DeepL API Key")
-	case cfg.useDeepL() && cfg.apiKey() == "":
+	case cfg.UseDeepL() && cfg.APIKey() == "":
 		warnings = append(warnings, "未配置 AI 服务商的 API Key：DeepL 只给译文，没有语法分析")
-	case cfg.apiKey() == "":
+	case cfg.APIKey() == "":
 		warnings = append(warnings, "未配置 API Key：可以读历史、讲解、出题，但不能新翻译")
 	}
 	if found, err := exec.LookPath("transreader"); err == nil {

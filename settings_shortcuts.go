@@ -7,6 +7,8 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+
+	"transreader-go/internal/config"
 )
 
 // shortcutProblems returns what is wrong with each row's shortcut, nil when
@@ -21,7 +23,7 @@ func shortcutProblems(list []shortcutSetting) []string {
 		}
 		acc, ok := accelerator(strings.TrimSpace(sc.Accel))
 		if !ok {
-			problems[i] = "无法识别，例如 " + shortcutMods + "+t"
+			problems[i] = "无法识别，例如 " + config.ShortcutMods + "+t"
 			any = true
 			continue
 		}
@@ -50,7 +52,7 @@ func (s *setCtx) shortcutRow(i int) {
 		// The reset button keeps its room, so the keycaps do not move as it
 		// comes and goes.
 		ui.Box(c).Size(26, 26).Center().Children(func() {
-			def := defaultShortcuts[sc.Action]
+			def := config.DefaultShortcuts[sc.Action]
 			if strings.EqualFold(strings.TrimSpace(sc.Accel), def) {
 				return
 			}
@@ -175,13 +177,13 @@ func (s *setCtx) recordKey(i int, ev ui.InputEvent) bool {
 	}
 	if ev.Mods == 0 && (ev.Key == ui.KeyDelete || ev.Key == ui.KeyBackspace) {
 		a.stopRecording()
-		sc.Accel = defaultShortcuts[sc.Action]
+		sc.Accel = config.DefaultShortcuts[sc.Action]
 		a.commitSettings()
 		return true
 	}
 	accel, ok := shortcutFromEvent(ev)
 	if !ok {
-		s.reject(sc.Action, "要带上修饰键，例如 "+shortcutDisplay(shortcutMods+"+t"))
+		s.reject(sc.Action, "要带上修饰键，例如 "+shortcutDisplay(config.ShortcutMods+"+t"))
 		return true
 	}
 	if reservedShortcut(accel) {

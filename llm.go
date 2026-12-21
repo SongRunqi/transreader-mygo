@@ -16,6 +16,8 @@ import (
 	"time"
 
 	xproxy "golang.org/x/net/proxy"
+
+	"transreader-go/internal/config"
 )
 
 // chatClient streams chat completions from an OpenAI-compatible endpoint.
@@ -23,7 +25,7 @@ type chatClient struct {
 	http *http.Client
 }
 
-func newChatClient(cfg *Config) (*chatClient, error) {
+func newChatClient(cfg *config.Config) (*chatClient, error) {
 	transport := &http.Transport{
 		Proxy:                 http.ProxyFromEnvironment,
 		MaxIdleConns:          10,
@@ -31,7 +33,7 @@ func newChatClient(cfg *Config) (*chatClient, error) {
 		TLSHandshakeTimeout:   15 * time.Second,
 		ResponseHeaderTimeout: 60 * time.Second,
 	}
-	raw, err := cfg.proxyURL()
+	raw, err := cfg.ProxyURL()
 	if err != nil {
 		return nil, err
 	}
@@ -139,7 +141,7 @@ func isConnDrop(err error) bool {
 // A connection that drops before any of the answer arrives is tried once
 // more on a fresh connection; once something has arrived, a retry would
 // write it twice, so the error stands.
-func (c *chatClient) stream(ctx context.Context, cfg *Config, system, user string, temp float64, onDelta func(string)) error {
+func (c *chatClient) stream(ctx context.Context, cfg *config.Config, system, user string, temp float64, onDelta func(string)) error {
 	delivered := false
 	deliver := func(s string) {
 		delivered = true
@@ -162,14 +164,14 @@ func (c *chatClient) stream(ctx context.Context, cfg *Config, system, user strin
 
 // streamOnce is one request of stream, in the API format the provider is
 // set to.
-func (c *chatClient) streamOnce(ctx context.Context, cfg *Config, system, user string, onDelta func(string)) error {
-	if strings.TrimSpace(cfg.baseURL()) == "" {
-		return fmt.Errorf("还没填 %s 的接口地址", cfg.provider().Name)
+func (c *chatClient) streamOnce(ctx context.Context, cfg *config.Config, system, user string, onDelta func(string)) error {
+	if strings.TrimSpace(cfg.BaseURL()) == "" {
+		return fmt.Errorf("还没填 %s 的接口地址", cfg.ProviderInfo().Name)
 	}
-	if cfg.model() == "" {
-		return fmt.Errorf("还没填 %s 的模型", cfg.provider().Name)
+	if cfg.Model() == "" {
+		return fmt.Errorf("还没填 %s 的模型", cfg.ProviderInfo().Name)
 	}
-	if cfg.apiFormat() == formatAnthropic {
+	if cfg.APIFormat() == config.FormatAnthropic {
 		return c.streamAnthropic(ctx, cfg, system, user, onDelta)
 	}
 	return c.streamOpenAI(ctx, cfg, system, user, onDelta)
@@ -186,9 +188,9 @@ func openAIEndpoint(base string) string {
 }
 
 // streamOpenAI is one request to an OpenAI-compatible chat completions API.
-func (c *chatClient) streamOpenAI(ctx context.Context, cfg *Config, system, user string, onDelta func(string)) error {
+func (c *chatClient) streamOpenAI(ctx context.Context, cfg *config.Config, system, user string, onDelta func(string)) error {
 	req0 := chatRequest{
-		Model: cfg.model(),
+		Model: cfg.Model(),
 		Messages: []chatMessage{
 			{Role: "system", Content: system},
 			{Role: "user", Content: user},
@@ -196,20 +198,20 @@ func (c *chatClient) streamOpenAI(ctx context.Context, cfg *Config, system, user
 		Stream: true,
 		Temp:   0.3,
 	}
-	if cfg.ThinkingDisabled() && strings.HasPrefix(strings.ToLower(cfg.baseURL()), "https://api.deepseek.com") {
+	if cfg.ThinkingDisabled() && strings.HasPrefix(strings.ToLower(cfg.BaseURL()), "https://api.deepseek.com") {
 		req0.Thinking = &thinking{Type: "disabled"}
 	}
 	body, err := json.Marshal(req0)
 	if err != nil {
 		return err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, openAIEndpoint(cfg.baseURL()), bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, openAIEndpoint(cfg.BaseURL()), bytes.NewReader(body))
 	if err != nil {
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "text/event-stream")
-	req.Header.Set("Authorization", "Bearer "+cfg.apiKey())
+	req.Header.Set("Authorization", "Bearer "+cfg.APIKey())
 
 	resp, err := c.http.Do(req)
 	if err != nil {
@@ -218,7 +220,7 @@ func (c *chatClient) streamOpenAI(ctx context.Context, cfg *Config, system, user
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-		return fmt.Errorf("%s 返回 %d：%s", cfg.provider().Name, resp.StatusCode, apiErrorMessage(body))
+		return fmt.Errorf("%s 返回 %d：%s", cfg.ProviderInfo().Name, resp.StatusCode, apiErrorMessage(body))
 	}
 
 	reader := bufio.NewReaderSize(resp.Body, 64*1024)

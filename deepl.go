@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"transreader-go/internal/config"
 )
 
 // DeepL's API answers at one host for Free keys and another for Pro keys;
@@ -256,7 +258,7 @@ type deeplTranslateResponse struct {
 // next; when none is left the translation fails. context helps DeepL with
 // the sentences and is not billed.
 func (c *chatClient) deeplTranslate(ctx context.Context, keys []string, texts []string, contextText string) ([]string, error) {
-	keys = cleanKeys(keys)
+	keys = config.CleanKeys(keys)
 	if len(keys) == 0 {
 		return nil, errDeepLNoKey
 	}
@@ -457,7 +459,7 @@ func (c *chatClient) deeplFetchUsage(ctx context.Context, key string) error {
 // refresh reads every key's usage at once, unless a refresh is already
 // running or the last one is younger than minAge.
 func (p *deeplPool) refresh(ctx context.Context, c *chatClient, keys []string, minAge time.Duration) {
-	keys = cleanKeys(keys)
+	keys = config.CleanKeys(keys)
 	if c == nil || len(keys) == 0 {
 		return
 	}

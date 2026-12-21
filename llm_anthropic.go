@@ -12,6 +12,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"transreader-go/internal/config"
 )
 
 // anthropicVersion is the Messages API version sent with every request.
@@ -97,9 +99,9 @@ func claudeTakesEffort(model string) bool {
 }
 
 // anthropicBody builds the request for the provider in use.
-func anthropicBody(cfg *Config, system, user string) anthropicRequest {
+func anthropicBody(cfg *config.Config, system, user string) anthropicRequest {
 	req := anthropicRequest{
-		Model:    cfg.model(),
+		Model:    cfg.Model(),
 		System:   system,
 		Messages: []chatMessage{{Role: "user", Content: user}},
 		Stream:   true,
@@ -107,7 +109,7 @@ func anthropicBody(cfg *Config, system, user string) anthropicRequest {
 		// within all of them and ample for a passage's analysis.
 		MaxTokens: 8192,
 	}
-	if isAnthropicHost(cfg.baseURL()) {
+	if isAnthropicHost(cfg.BaseURL()) {
 		req.MaxTokens = 32000
 		if cfg.ThinkingDisabled() && claudeTakesEffort(req.Model) {
 			// Current Claude models think, and the newest refuse to have it
@@ -122,23 +124,23 @@ func anthropicBody(cfg *Config, system, user string) anthropicRequest {
 }
 
 // streamAnthropic is one request to an Anthropic-compatible Messages API.
-func (c *chatClient) streamAnthropic(ctx context.Context, cfg *Config, system, user string, onDelta func(string)) error {
+func (c *chatClient) streamAnthropic(ctx context.Context, cfg *config.Config, system, user string, onDelta func(string)) error {
 	body, err := json.Marshal(anthropicBody(cfg, system, user))
 	if err != nil {
 		return err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, anthropicEndpoint(cfg.baseURL()), bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, anthropicEndpoint(cfg.BaseURL()), bytes.NewReader(body))
 	if err != nil {
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "text/event-stream")
 	req.Header.Set("anthropic-version", anthropicVersion)
-	req.Header.Set("x-api-key", cfg.apiKey())
-	if !isAnthropicHost(cfg.baseURL()) {
+	req.Header.Set("x-api-key", cfg.APIKey())
+	if !isAnthropicHost(cfg.BaseURL()) {
 		// Kimi and MiniMax read the key from a bearer token; DeepSeek and
 		// GLM take either.
-		req.Header.Set("Authorization", "Bearer "+cfg.apiKey())
+		req.Header.Set("Authorization", "Bearer "+cfg.APIKey())
 	}
 
 	resp, err := c.http.Do(req)
@@ -148,7 +150,7 @@ func (c *chatClient) streamAnthropic(ctx context.Context, cfg *Config, system, u
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-		return fmt.Errorf("%s 返回 %d：%s", cfg.provider().Name, resp.StatusCode, apiErrorMessage(body))
+		return fmt.Errorf("%s 返回 %d：%s", cfg.ProviderInfo().Name, resp.StatusCode, apiErrorMessage(body))
 	}
 	return readAnthropicStream(resp.Body, onDelta)
 }

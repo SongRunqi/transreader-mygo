@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+
+	"transreader-go/internal/config"
 )
 
 // TestRunWithDeepL runs a translation in the window with DeepL: the
@@ -25,7 +27,7 @@ func TestRunWithDeepL(t *testing.T) {
 	})
 	a := newTestApp()
 	a.cfg.Provider, a.cfg.APIKeys = cfg.Provider, cfg.APIKeys
-	a.cfg.Engine, a.cfg.DeepLKeys = engineDeepL, []string{"a:fx"}
+	a.cfg.Engine, a.cfg.DeepLKeys = config.EngineDeepL, []string{"a:fx"}
 	client, _ := newChatClient(a.cfg)
 	a.client = client
 	f.used["a:fx"] = 120000
@@ -65,7 +67,7 @@ func TestRunWithDeepLNotesAFailedAnalysis(t *testing.T) {
 	})
 	a := newTestApp()
 	a.cfg.Provider, a.cfg.APIKeys = cfg.Provider, cfg.APIKeys
-	a.cfg.Engine, a.cfg.DeepLKeys = engineDeepL, []string{"a:fx"}
+	a.cfg.Engine, a.cfg.DeepLKeys = config.EngineDeepL, []string{"a:fx"}
 	a.client, _ = newChatClient(a.cfg)
 	it := &item{ID: 1, Kind: kindTranslation, Text: "Cats sleep.", Source: "paste", Started: time.Now(), Status: "loading"}
 	a.items = []*item{it}
@@ -95,12 +97,12 @@ func TestSettingsEngineAndFormat(t *testing.T) {
 	a.settingsForm.Format = 1
 	a.commitSettings()
 
-	cfg := loadConfig()
-	if !cfg.useDeepL() || strings.Join(cfg.DeepLKeys, ",") != "key-one:fx,key-two" {
+	cfg := config.Load()
+	if !cfg.UseDeepL() || strings.Join(cfg.DeepLKeys, ",") != "key-one:fx,key-two" {
 		t.Fatalf("engine %q keys %q", cfg.Engine, cfg.DeepLKeys)
 	}
-	if cfg.apiFormat() != formatAnthropic || cfg.baseURL() != "https://open.bigmodel.cn/api/anthropic" {
-		t.Fatalf("format %q base %q", cfg.apiFormat(), cfg.baseURL())
+	if cfg.APIFormat() != config.FormatAnthropic || cfg.BaseURL() != "https://open.bigmodel.cn/api/anthropic" {
+		t.Fatalf("format %q base %q", cfg.APIFormat(), cfg.BaseURL())
 	}
 	a.settingsForm = a.formFromConfig()
 	a.settingsForm.Section = "engine"
@@ -116,9 +118,9 @@ func TestSettingsEngineAndFormat(t *testing.T) {
 	a.settingsForm.Format = 0
 	a.settingsForm.BaseURL = " https://proxy.example.com/v1 "
 	a.commitSettings()
-	cfg = loadConfig()
-	if cfg.apiFormat() != formatOpenAI || cfg.baseURL() != "https://proxy.example.com/v1" || len(cfg.APIFormats) != 0 {
-		t.Fatalf("format %q base %q formats %v", cfg.apiFormat(), cfg.baseURL(), cfg.APIFormats)
+	cfg = config.Load()
+	if cfg.APIFormat() != config.FormatOpenAI || cfg.BaseURL() != "https://proxy.example.com/v1" || len(cfg.APIFormats) != 0 {
+		t.Fatalf("format %q base %q formats %v", cfg.APIFormat(), cfg.BaseURL(), cfg.APIFormats)
 	}
 	tt = ui.NewTester(a.view, 900, 700)
 	for _, want := range []string{"接口格式", "接口地址", "OpenAI 兼容", "Anthropic"} {

@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"transreader-go/internal/apperr"
+	"transreader-go/internal/config"
 )
 
 var vocabCommands = map[string]commandFunc{
@@ -29,8 +30,8 @@ func cmdVocabList(c *cliContext, args []string) (any, []string, error) {
 	if err := c.parse(fs, args); err != nil {
 		return nil, nil, err
 	}
-	cfg := loadConfig()
-	words := newVocab(cfg.vocabPath()).list()
+	cfg := config.Load()
+	words := newVocab(cfg.VocabPath()).list()
 	out := make([]vocabEntry, 0, len(words))
 	for _, w := range words {
 		if *q != "" && !strings.Contains(strings.ToLower(w.Word), strings.ToLower(*q)) {
@@ -60,8 +61,8 @@ func cmdVocabAdd(c *cliContext, args []string) (any, []string, error) {
 	if word == "" {
 		return nil, nil, apperr.WithHint("usage", "单词为空", "")
 	}
-	cfg := loadConfig()
-	added, err := newVocab(cfg.vocabPath()).add(vocabEntry{
+	cfg := config.Load()
+	added, err := newVocab(cfg.VocabPath()).add(vocabEntry{
 		Word: word, ZH: *zh, Pos: *pos, Meaning: *meaning, Context: *context,
 	})
 	if err != nil {
@@ -71,7 +72,7 @@ func cmdVocabAdd(c *cliContext, args []string) (any, []string, error) {
 	if !added {
 		warnings = append(warnings, "词库里已经有这个词："+word)
 	}
-	return map[string]any{"word": word, "added": added, "path": cfg.vocabPath()}, warnings, nil
+	return map[string]any{"word": word, "added": added, "path": cfg.VocabPath()}, warnings, nil
 }
 
 func cmdVocabRemove(c *cliContext, args []string) (any, []string, error) {
@@ -83,13 +84,13 @@ func cmdVocabRemove(c *cliContext, args []string) (any, []string, error) {
 		return nil, nil, apperr.WithHint("usage", "用法：transreader vocab remove <word>", "")
 	}
 	word := strings.TrimSpace(fs.Arg(0))
-	cfg := loadConfig()
-	removed, err := newVocab(cfg.vocabPath()).remove(word)
+	cfg := config.Load()
+	removed, err := newVocab(cfg.VocabPath()).remove(word)
 	if err != nil {
 		return nil, nil, apperr.WithHint("io", "写入词库失败："+err.Error(), "")
 	}
 	if !removed {
 		return nil, nil, apperr.New("not_found", "词库里没有这个词：%s", word)
 	}
-	return map[string]any{"word": word, "removed": true, "path": cfg.vocabPath()}, nil, nil
+	return map[string]any{"word": word, "removed": true, "path": cfg.VocabPath()}, nil, nil
 }

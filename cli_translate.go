@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"transreader-go/internal/apperr"
+	"transreader-go/internal/config"
 )
 
 // cliChunkList is the analysis block in a sentence the CLI writes. It is a
@@ -66,7 +67,7 @@ func cmdTranslate(c *cliContext, args []string) (any, []string, error) {
 	if *mode != "" && *mode != "read" && *mode != "analyze" {
 		return nil, nil, apperr.WithHint("usage", "--mode 只能是 read 或 analyze", "")
 	}
-	if *engine != "" && *engine != engineAI && *engine != engineDeepL {
+	if *engine != "" && *engine != config.EngineAI && *engine != config.EngineDeepL {
 		return nil, nil, apperr.WithHint("usage", "--engine 只能是 ai 或 deepl", "")
 	}
 
@@ -75,7 +76,7 @@ func cmdTranslate(c *cliContext, args []string) (any, []string, error) {
 		return nil, nil, err
 	}
 
-	cfg := loadConfig()
+	cfg := config.Load()
 	if *mode != "" {
 		cfg.DisplayMode = *mode
 	}
@@ -83,20 +84,20 @@ func cmdTranslate(c *cliContext, args []string) (any, []string, error) {
 		cfg.Engine = *engine
 	}
 	switch {
-	case cfg.useDeepL() && len(cfg.DeepLKeys) == 0:
+	case cfg.UseDeepL() && len(cfg.DeepLKeys) == 0:
 		return nil, nil, apperr.WithHint("no_api_key", "未配置 DeepL API Key",
-			"在 TransReader 设置的「翻译引擎」里添加，或修改 "+configPath())
-	case !cfg.useDeepL() && cfg.apiKey() == "":
+			"在 TransReader 设置的「翻译引擎」里添加，或修改 "+config.Path())
+	case !cfg.UseDeepL() && cfg.APIKey() == "":
 		return nil, nil, apperr.WithHint("no_api_key",
-			fmt.Sprintf("未配置 %s 的 API Key", cfg.provider().Name),
-			"在 TransReader 设置里填写，或修改 "+configPath())
+			fmt.Sprintf("未配置 %s 的 API Key", cfg.ProviderInfo().Name),
+			"在 TransReader 设置里填写，或修改 "+config.Path())
 	}
 	client, err := newChatClient(cfg)
 	if err != nil {
 		return nil, nil, apperr.WithHint("config", "代理设置无效："+err.Error(), "")
 	}
 	if *timeout <= 0 {
-		*timeout = int(cfg.timeout() / time.Second)
+		*timeout = int(cfg.Timeout() / time.Second)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(*timeout)*time.Second)
 	defer cancel()
@@ -117,15 +118,15 @@ func cmdTranslate(c *cliContext, args []string) (any, []string, error) {
 	data := map[string]any{
 		"at":         start.Format(time.RFC3339),
 		"source":     *source,
-		"provider":   cfg.providerName(),
-		"model":      cfg.model(),
+		"provider":   cfg.ProviderName(),
+		"model":      cfg.Model(),
 		"elapsedMs":  elapsed.Milliseconds(),
 		"sentences":  sentencesForCLI(sentences, *compact),
 		"characters": len([]rune(text)),
 		"engine":     cfg.Engine,
 	}
-	if cfg.useDeepL() {
-		if !cfg.aiReady() {
+	if cfg.UseDeepL() {
+		if !cfg.AIReady() {
 			data["provider"], data["model"] = "", ""
 			warnings = append(warnings, "AI 服务商未配置，只有 DeepL 译文，没有语法分析")
 		}
@@ -171,7 +172,7 @@ func cmdWord(c *cliContext, args []string) (any, []string, error) {
 		return nil, nil, apperr.WithHint("not_a_word", "这不是一个英文单词："+word, "句子请用 transreader translate")
 	}
 
-	cfg := loadConfig()
+	cfg := config.Load()
 	client, err := newChatClient(cfg)
 	if err != nil {
 		return nil, nil, apperr.WithHint("config", "代理设置无效："+err.Error(), "")

@@ -4,6 +4,8 @@ import (
 	"context"
 	"os"
 	"testing"
+
+	"transreader-go/internal/config"
 )
 
 // TestLiveWordLookup asks Youdao for a word; TR_LIVE=1 runs it, since it
@@ -12,7 +14,7 @@ func TestLiveWordLookup(t *testing.T) {
 	if os.Getenv("TR_LIVE") != "1" {
 		t.Skip("set TR_LIVE=1 to reach Youdao")
 	}
-	cfg := loadConfig()
+	cfg := config.Load()
 	client, _ := newChatClient(cfg)
 	result := lookupWord(context.Background(), cfg, client, "presence")
 	if result.Error != "" {
@@ -77,7 +79,7 @@ func TestLiveWordLookupIsStable(t *testing.T) {
 	if os.Getenv("TR_LIVE") != "1" {
 		t.Skip("set TR_LIVE=1 to reach Youdao")
 	}
-	cfg := loadConfig()
+	cfg := config.Load()
 	client, _ := newChatClient(cfg)
 	for _, word := range []string{"blast", "vein"} {
 		var first wordResult
@@ -104,7 +106,7 @@ func TestLiveAILookup(t *testing.T) {
 	if os.Getenv("TR_LIVE") != "1" {
 		t.Skip("set TR_LIVE=1 to reach the provider")
 	}
-	cfg := loadConfig()
+	cfg := config.Load()
 	client, _ := newChatClient(cfg)
 	result := aiLookup(context.Background(), cfg, client, "blast")
 	if result.Error != "" {

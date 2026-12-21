@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+
+	"transreader-go/internal/config"
 )
 
 func TestAccelerator(t *testing.T) {
@@ -84,7 +86,7 @@ func TestShortcutRecorder(t *testing.T) {
 			t.Fatalf("the recorder does not show the key %q: %q", cap, tt.Texts())
 		}
 	}
-	if got := loadConfig().shortcut("capture_translate"); got != "option+cmd+y" {
+	if got := config.Load().Shortcut("capture_translate"); got != "option+cmd+y" {
 		t.Fatalf("the shortcut was not saved at once: %q", got)
 	}
 }
@@ -106,7 +108,7 @@ func TestShortcutRecorderCancel(t *testing.T) {
 		t.Fatalf("Escape left it recording: %q", a.recording)
 	}
 	for _, sc := range a.settingsForm.Shortcuts {
-		if sc.Action == "capture_translate" && sc.Accel != defaultShortcuts["capture_translate"] {
+		if sc.Action == "capture_translate" && sc.Accel != config.DefaultShortcuts["capture_translate"] {
 			t.Fatalf("Escape changed the shortcut to %q", sc.Accel)
 		}
 	}
@@ -178,7 +180,7 @@ func TestApplySettingsSavesShortcut(t *testing.T) {
 		}
 	}
 	a.applySettings(form)
-	if got := loadConfig().shortcut("capture_translate"); got != "cmd+shift+y" {
+	if got := config.Load().Shortcut("capture_translate"); got != "cmd+shift+y" {
 		t.Fatalf("saved shortcut is %q, want cmd+shift+y", got)
 	}
 }
@@ -199,17 +201,17 @@ func TestShortcutConflictSwap(t *testing.T) {
 	if a.settingsForm.Conflict.Other != "toggle_window" {
 		t.Fatalf("conflict = %+v", a.settingsForm.Conflict)
 	}
-	if got := a.cfg.shortcut("capture_translate"); got != defaultShortcuts["capture_translate"] {
+	if got := a.cfg.Shortcut("capture_translate"); got != config.DefaultShortcuts["capture_translate"] {
 		t.Fatalf("a clashing shortcut was saved: %q", got)
 	}
 	tt.Advance(time.Second) // the choice unfolds under the row
 	if err := tt.Click("交换两者"); err != nil {
 		t.Fatal(err)
 	}
-	cfg := loadConfig()
-	if cfg.shortcut("capture_translate") != "ctrl+option+cmd+w" ||
-		cfg.shortcut("toggle_window") != defaultShortcuts["capture_translate"] {
-		t.Fatalf("after the swap: capture %q, window %q", cfg.shortcut("capture_translate"), cfg.shortcut("toggle_window"))
+	cfg := config.Load()
+	if cfg.Shortcut("capture_translate") != "ctrl+option+cmd+w" ||
+		cfg.Shortcut("toggle_window") != config.DefaultShortcuts["capture_translate"] {
+		t.Fatalf("after the swap: capture %q, window %q", cfg.Shortcut("capture_translate"), cfg.Shortcut("toggle_window"))
 	}
 }
 
@@ -243,12 +245,12 @@ func TestShortcutRecorderRefuses(t *testing.T) {
 // default to today's, and leaves one the reader recorded.
 func TestOldDefaultShortcutsMove(t *testing.T) {
 	saved := map[string]string{
-		"capture_translate": oldShortcutMods + "+t",
-		"toggle_pin":        oldShortcutMods + "+p",
+		"capture_translate": config.OldShortcutMods + "+t",
+		"toggle_pin":        config.OldShortcutMods + "+p",
 		"toggle_window":     "cmd+shift+y",
 	}
-	migrateShortcuts(saved)
-	if saved["capture_translate"] != shortcutMods+"+t" {
+	config.MigrateShortcuts(saved)
+	if saved["capture_translate"] != config.ShortcutMods+"+t" {
 		t.Errorf("capture = %q", saved["capture_translate"])
 	}
 	if saved["toggle_pin"] != "" {
@@ -265,12 +267,12 @@ func TestUnsetShortcutIsNoProblem(t *testing.T) {
 	list := []shortcutSetting{
 		{Action: "toggle_pin", Label: "窗口置顶", Accel: ""},
 		{Action: "toggle_monitor", Label: "划词监控", Accel: ""},
-		{Action: "capture_translate", Label: "截取翻译", Accel: shortcutMods + "+t"},
+		{Action: "capture_translate", Label: "截取翻译", Accel: config.ShortcutMods + "+t"},
 	}
 	if p := shortcutProblems(list); p != nil {
 		t.Fatalf("problems = %q", p)
 	}
-	if defaultShortcuts["toggle_pin"] != "" || defaultShortcuts["toggle_monitor"] != "" {
+	if config.DefaultShortcuts["toggle_pin"] != "" || config.DefaultShortcuts["toggle_monitor"] != "" {
 		t.Error("pinning and the monitor switch have a default shortcut")
 	}
 }

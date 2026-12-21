@@ -8,16 +8,18 @@ import (
 	"net/http/httptest"
 	"sync/atomic"
 	"testing"
+
+	"transreader-go/internal/config"
 )
 
 // retryProvider is a provider at a test server, for as long as the test runs.
-func retryProvider(t *testing.T, handler http.HandlerFunc) *Config {
+func retryProvider(t *testing.T, handler http.HandlerFunc) *config.Config {
 	t.Helper()
 	srv := httptest.NewServer(handler)
 	t.Cleanup(srv.Close)
-	providers["test-retry"] = Provider{Name: "Test", BaseURL: srv.URL, Model: "m"}
-	t.Cleanup(func() { delete(providers, "test-retry") })
-	return &Config{Provider: "test-retry", APIKeys: map[string]string{"test-retry": "k"}}
+	config.Providers["test-retry"] = config.Provider{Name: "Test", BaseURL: srv.URL, Model: "m"}
+	t.Cleanup(func() { delete(config.Providers, "test-retry") })
+	return &config.Config{Provider: "test-retry", APIKeys: map[string]string{"test-retry": "k"}}
 }
 
 // dropConnection closes the connection without an answer, as a keep-alive

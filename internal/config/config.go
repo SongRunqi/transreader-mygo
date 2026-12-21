@@ -1,4 +1,6 @@
-package main
+// Package config reads and writes ~/.transreader/config.json and holds
+// the providers, engines and default shortcuts the app knows.
+package config
 
 import (
 	"encoding/json"
@@ -12,8 +14,8 @@ import (
 // API formats a provider can be spoken to in: OpenAI's chat completions, or
 // Anthropic's Messages API. Most providers serve both, each at its own URL.
 const (
-	formatOpenAI    = "openai"
-	formatAnthropic = "anthropic"
+	FormatOpenAI    = "openai"
+	FormatAnthropic = "anthropic"
 )
 
 // Provider is a model service TransReader talks to.
@@ -28,42 +30,42 @@ type Provider struct {
 	Format string
 }
 
-var providers = map[string]Provider{
-	"deepseek":  {"DeepSeek", "https://api.deepseek.com/v1", "deepseek-chat", "https://api.deepseek.com/anthropic", formatOpenAI},
-	"minimax":   {"MiniMax", "https://api.minimax.chat/v1", "MiniMax-M2.5", "https://api.minimax.cn/anthropic", formatOpenAI},
-	"glm":       {"GLM", "https://open.bigmodel.cn/api/paas/v4", "glm-4-flash", "https://open.bigmodel.cn/api/anthropic", formatOpenAI},
-	"kimi":      {"Kimi", "https://api.moonshot.cn/v1", "moonshot-v1-auto", "https://api.moonshot.cn/anthropic", formatOpenAI},
-	"anthropic": {"Anthropic", "https://api.anthropic.com/v1", "claude-opus-5-5", "https://api.anthropic.com", formatAnthropic},
+var Providers = map[string]Provider{
+	"deepseek":  {"DeepSeek", "https://api.deepseek.com/v1", "deepseek-chat", "https://api.deepseek.com/anthropic", FormatOpenAI},
+	"minimax":   {"MiniMax", "https://api.minimax.chat/v1", "MiniMax-M2.5", "https://api.minimax.cn/anthropic", FormatOpenAI},
+	"glm":       {"GLM", "https://open.bigmodel.cn/api/paas/v4", "glm-4-flash", "https://open.bigmodel.cn/api/anthropic", FormatOpenAI},
+	"kimi":      {"Kimi", "https://api.moonshot.cn/v1", "moonshot-v1-auto", "https://api.moonshot.cn/anthropic", FormatOpenAI},
+	"anthropic": {"Anthropic", "https://api.anthropic.com/v1", "claude-opus-5-5", "https://api.anthropic.com", FormatAnthropic},
 	// custom is any other service: the reader gives its address, format and
-	// model.
-	"custom": {"自定义", "", "", "", formatOpenAI},
+	// Model.
+	"custom": {"自定义", "", "", "", FormatOpenAI},
 }
 
-// providerOrder is the order the settings page lists the providers in.
-var providerOrder = []string{"deepseek", "minimax", "glm", "kimi", "anthropic", "custom"}
+// ProviderOrder is the order the settings page lists the providers in.
+var ProviderOrder = []string{"deepseek", "minimax", "glm", "kimi", "anthropic", "custom"}
 
 // Translation engines: "ai" has the model translate and analyse; "deepl"
 // has DeepL translate, and the model only analyse the grammar.
 const (
-	engineAI    = "ai"
-	engineDeepL = "deepl"
+	EngineAI    = "ai"
+	EngineDeepL = "deepl"
 )
 
-var defaultShortcuts = map[string]string{
-	"capture_translate": shortcutMods + "+t",
-	"toggle_window":     shortcutMods + "+w",
+var DefaultShortcuts = map[string]string{
+	"capture_translate": ShortcutMods + "+t",
+	"toggle_window":     ShortcutMods + "+w",
 	// Pinning the window and switching the monitor have no shortcut until
 	// the reader gives them one: each toggle is a menu item away, and every
 	// default taken globally is one more chance to clash with another app.
 	"toggle_pin":        "",
 	"toggle_monitor":    "",
-	"enhance_translate": shortcutMods + "+e",
-	"paste_translate":   shortcutMods + "+v",
+	"enhance_translate": ShortcutMods + "+e",
+	"paste_translate":   ShortcutMods + "+v",
 }
 
-// shortcutSettings lists the global shortcuts in the order the settings page
+// ShortcutSettings lists the global shortcuts in the order the settings page
 // shows them.
-var shortcutSettings = []struct {
+var ShortcutSettings = []struct {
 	Action string
 	Label  string
 }{
@@ -140,7 +142,7 @@ type Config struct {
 	WritingReviewEnabled bool `json:"writing_review_enabled"`
 }
 
-func configDir() string {
+func Dir() string {
 	if dir := strings.TrimSpace(os.Getenv("TR_CONFIG_DIR")); dir != "" {
 		return dir
 	}
@@ -151,18 +153,18 @@ func configDir() string {
 	return filepath.Join(home, ".transreader")
 }
 
-func configPath() string { return filepath.Join(configDir(), "config.json") }
+func Path() string { return filepath.Join(Dir(), "config.json") }
 
-// loadConfig reads the shared config, filling in the defaults the Python
+// Load reads the shared config, filling in the defaults the Python
 // version would have written.
-func loadConfig() *Config {
+func Load() *Config {
 	cfg := &Config{
 		Provider:          "deepseek",
 		APIKeys:           map[string]string{},
 		CustomModels:      map[string]string{},
 		APIFormats:        map[string]string{},
 		BaseURLs:          map[string]string{},
-		Engine:            engineAI,
+		Engine:            EngineAI,
 		DisplayMode:       "read",
 		RequestTimeout:    120,
 		ProxyType:         "http",
@@ -172,9 +174,9 @@ func loadConfig() *Config {
 		LongTextThreshold: 500,
 		AppFilterMode:     "include",
 		SelectionAction:   "bar",
-		VocabFile:         filepath.Join(configDir(), "vocab.canvas"),
+		VocabFile:         filepath.Join(Dir(), "vocab.canvas"),
 	}
-	data, err := os.ReadFile(configPath())
+	data, err := os.ReadFile(Path())
 	if err == nil {
 		_ = json.Unmarshal(data, cfg)
 	}
@@ -190,18 +192,18 @@ func loadConfig() *Config {
 	if cfg.BaseURLs == nil {
 		cfg.BaseURLs = map[string]string{}
 	}
-	if cfg.Engine != engineDeepL {
-		cfg.Engine = engineAI
+	if cfg.Engine != EngineDeepL {
+		cfg.Engine = EngineAI
 	}
-	cfg.DeepLKeys = cleanKeys(cfg.DeepLKeys)
+	cfg.DeepLKeys = CleanKeys(cfg.DeepLKeys)
 	if cfg.AppFilterMode != "exclude" {
 		cfg.AppFilterMode = "include"
 	}
 	if cfg.SelectionAction != "auto" {
 		cfg.SelectionAction = "bar"
 	}
-	migrateShortcuts(cfg.Shortcuts)
-	for k, v := range defaultShortcuts {
+	MigrateShortcuts(cfg.Shortcuts)
+	for k, v := range DefaultShortcuts {
 		if _, ok := cfg.Shortcuts[k]; !ok {
 			cfg.Shortcuts[k] = v
 		}
@@ -209,11 +211,11 @@ func loadConfig() *Config {
 	return cfg
 }
 
-// save patches the keys this app owns into the existing file, leaving the
+// Save patches the keys this app owns into the existing file, leaving the
 // settings only the Python version knows untouched.
-func (c *Config) save() error {
+func (c *Config) Save() error {
 	raw := map[string]any{}
-	if data, err := os.ReadFile(configPath()); err == nil {
+	if data, err := os.ReadFile(Path()); err == nil {
 		_ = json.Unmarshal(data, &raw)
 	}
 	raw["provider"] = c.Provider
@@ -222,7 +224,7 @@ func (c *Config) save() error {
 	raw["api_formats"] = c.APIFormats
 	raw["base_urls"] = c.BaseURLs
 	raw["translate_engine"] = c.Engine
-	raw["deepl_api_keys"] = cleanKeys(c.DeepLKeys)
+	raw["deepl_api_keys"] = CleanKeys(c.DeepLKeys)
 	raw["display_mode"] = c.DisplayMode
 	raw["shortcuts"] = c.Shortcuts
 	raw["monitor_enabled"] = c.MonitorEnabled
@@ -248,85 +250,85 @@ func (c *Config) save() error {
 	if err != nil {
 		return err
 	}
-	dir := configDir()
+	dir := Dir()
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	return os.WriteFile(configPath(), out, 0o644)
+	return os.WriteFile(Path(), out, 0o644)
 }
 
-// providerName is the provider in use, falling back to DeepSeek.
-func (c *Config) providerName() string {
-	if _, ok := providers[c.Provider]; ok {
+// ProviderName is the provider in use, falling back to DeepSeek.
+func (c *Config) ProviderName() string {
+	if _, ok := Providers[c.Provider]; ok {
 		return c.Provider
 	}
 	return "deepseek"
 }
 
-func (c *Config) provider() Provider { return providers[c.providerName()] }
+func (c *Config) ProviderInfo() Provider { return Providers[c.ProviderName()] }
 
-// apiKey is the key saved for the provider in use.
-func (c *Config) apiKey() string { return c.APIKeys[c.providerName()] }
+// APIKey is the key saved for the provider in use.
+func (c *Config) APIKey() string { return c.APIKeys[c.ProviderName()] }
 
-// model is the custom model for the provider, or its default.
-func (c *Config) model() string {
-	if m := strings.TrimSpace(c.CustomModels[c.providerName()]); m != "" {
+// Model is the custom model for the provider, or its default.
+func (c *Config) Model() string {
+	if m := strings.TrimSpace(c.CustomModels[c.ProviderName()]); m != "" {
 		return m
 	}
-	return c.provider().Model
+	return c.ProviderInfo().Model
 }
 
-// apiFormat is the API format the provider in use is spoken to in.
-func (c *Config) apiFormat() string {
-	return c.formatFor(c.providerName())
+// APIFormat is the API format the provider in use is spoken to in.
+func (c *Config) APIFormat() string {
+	return c.FormatFor(c.ProviderName())
 }
 
-func (c *Config) formatFor(id string) string {
+func (c *Config) FormatFor(id string) string {
 	switch c.APIFormats[id] {
-	case formatOpenAI, formatAnthropic:
+	case FormatOpenAI, FormatAnthropic:
 		return c.APIFormats[id]
 	}
-	if f := providers[id].Format; f != "" {
+	if f := Providers[id].Format; f != "" {
 		return f
 	}
-	return formatOpenAI
+	return FormatOpenAI
 }
 
-// baseURL is the address of the provider in use: the one the reader gave,
+// BaseURL is the address of the provider in use: the one the reader gave,
 // or the built-in one for the format picked.
-func (c *Config) baseURL() string {
-	id := c.providerName()
-	return c.baseURLFor(id, c.formatFor(id))
+func (c *Config) BaseURL() string {
+	id := c.ProviderName()
+	return c.BaseURLFor(id, c.FormatFor(id))
 }
 
-func (c *Config) baseURLFor(id, format string) string {
+func (c *Config) BaseURLFor(id, format string) string {
 	if u := strings.TrimSpace(c.BaseURLs[id]); u != "" {
 		return u
 	}
-	return defaultBaseURL(id, format)
+	return DefaultBaseURL(id, format)
 }
 
-// defaultBaseURL is the built-in address of a provider in a format.
-func defaultBaseURL(id, format string) string {
-	p := providers[id]
-	if format == formatAnthropic {
+// DefaultBaseURL is the built-in address of a provider in a format.
+func DefaultBaseURL(id, format string) string {
+	p := Providers[id]
+	if format == FormatAnthropic {
 		return p.AnthropicURL
 	}
 	return p.BaseURL
 }
 
-// useDeepL reports whether DeepL translates, the model only analysing.
-func (c *Config) useDeepL() bool { return c.Engine == engineDeepL }
+// UseDeepL reports whether DeepL translates, the model only analysing.
+func (c *Config) UseDeepL() bool { return c.Engine == EngineDeepL }
 
-// aiReady reports whether a model can be asked: it has a key, and an
+// AIReady reports whether a model can be asked: it has a key, and an
 // address to send it to.
-func (c *Config) aiReady() bool {
-	return strings.TrimSpace(c.apiKey()) != "" && strings.TrimSpace(c.baseURL()) != "" && c.model() != ""
+func (c *Config) AIReady() bool {
+	return strings.TrimSpace(c.APIKey()) != "" && strings.TrimSpace(c.BaseURL()) != "" && c.Model() != ""
 }
 
-// cleanKeys trims the keys and drops empty and repeated ones, keeping their
+// CleanKeys trims the keys and drops empty and repeated ones, keeping their
 // order.
-func cleanKeys(keys []string) []string {
+func CleanKeys(keys []string) []string {
 	var out []string
 	seen := map[string]bool{}
 	for _, k := range keys {
@@ -340,15 +342,15 @@ func cleanKeys(keys []string) []string {
 	return out
 }
 
-func (c *Config) timeout() time.Duration {
+func (c *Config) Timeout() time.Duration {
 	if c.RequestTimeout <= 0 {
 		return 120 * time.Second
 	}
 	return time.Duration(c.RequestTimeout) * time.Second
 }
 
-// proxyURL is the proxy settings as a URL for net/http, empty when off.
-func (c *Config) proxyURL() (string, error) {
+// ProxyURL is the proxy settings as a URL for net/http, empty when off.
+func (c *Config) ProxyURL() (string, error) {
 	if !c.ProxyEnabled || c.ProxyHost == "" {
 		return "", nil
 	}
@@ -376,10 +378,10 @@ func (c *Config) proxyURL() (string, error) {
 // it is unless the config asks for it.
 func (c *Config) ThinkingDisabled() bool { return c.Thinking == nil || !*c.Thinking }
 
-// vocabPath is the vocabulary file, with ~ expanded.
-func (c *Config) vocabPath() string {
+// VocabPath is the vocabulary file, with ~ expanded.
+func (c *Config) VocabPath() string {
 	if c.VocabFile == "" {
-		return filepath.Join(configDir(), "vocab.canvas")
+		return filepath.Join(Dir(), "vocab.canvas")
 	}
 	if strings.HasPrefix(c.VocabFile, "~/") {
 		home, _ := os.UserHomeDir()
@@ -388,36 +390,40 @@ func (c *Config) vocabPath() string {
 	return c.VocabFile
 }
 
-// appsExcluded reports whether the app lists name the apps not to monitor,
+// AppsExcluded reports whether the app lists name the apps not to monitor,
 // rather than the apps to monitor.
-func (c *Config) appsExcluded() bool { return c.AppFilterMode == "exclude" }
+func (c *Config) AppsExcluded() bool { return c.AppFilterMode == "exclude" }
 
-// shortcut returns the saved shortcut for an action, defaulting to the
+// Shortcut returns the saved shortcut for an action, defaulting to the
 // built-in one.
 // oldDefaultShortcuts are the shortcuts earlier versions gave, which a config
 // saved by them still holds: the system and common apps use several of them.
 var oldDefaultShortcuts = map[string]string{
-	"capture_translate": oldShortcutMods + "+t",
-	"toggle_window":     oldShortcutMods + "+w",
-	"toggle_pin":        oldShortcutMods + "+p",
-	"toggle_monitor":    oldShortcutMods + "+m",
-	"enhance_translate": oldShortcutMods + "+e",
-	"paste_translate":   oldShortcutMods + "+v",
+	"capture_translate": OldShortcutMods + "+t",
+	"toggle_window":     OldShortcutMods + "+w",
+	"toggle_pin":        OldShortcutMods + "+p",
+	"toggle_monitor":    OldShortcutMods + "+m",
+	"enhance_translate": OldShortcutMods + "+e",
+	"paste_translate":   OldShortcutMods + "+v",
 }
 
-// migrateShortcuts moves a shortcut still set to an earlier version's default
+// MigrateShortcuts moves a shortcut still set to an earlier version's default
 // to today's. One the reader recorded themselves stays.
-func migrateShortcuts(saved map[string]string) {
+func MigrateShortcuts(saved map[string]string) {
 	for action, old := range oldDefaultShortcuts {
 		if have, ok := saved[action]; ok && strings.EqualFold(strings.TrimSpace(have), old) {
-			saved[action] = defaultShortcuts[action]
+			saved[action] = DefaultShortcuts[action]
 		}
 	}
 }
 
-func (c *Config) shortcut(action string) string {
+func (c *Config) Shortcut(action string) string {
 	if s := strings.TrimSpace(c.Shortcuts[action]); s != "" {
 		return s
 	}
-	return defaultShortcuts[action]
+	return DefaultShortcuts[action]
 }
+
+// SelectionBarEnabled reports whether a selection in another app shows the
+// bar, rather than opening the result card at once.
+func (c *Config) SelectionBarEnabled() bool { return c.SelectionAction != "auto" }

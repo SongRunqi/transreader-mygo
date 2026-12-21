@@ -10,11 +10,12 @@ import (
 
 	"github.com/egoist/mygo"
 
+	"transreader-go/internal/config"
 	"transreader-go/modules/desktop"
 )
 
 func TestMonitorAppsInclude(t *testing.T) {
-	a := newApp(loadConfig())
+	a := newApp(config.Load())
 	m := &monitor{app: a}
 	a.cfg.AppFilterMode = "include"
 
@@ -41,7 +42,7 @@ func TestMonitorAppsInclude(t *testing.T) {
 }
 
 func TestMonitorAppsExclude(t *testing.T) {
-	a := newApp(loadConfig())
+	a := newApp(config.Load())
 	m := &monitor{app: a}
 	a.cfg.AppFilterMode = "exclude"
 
@@ -189,7 +190,7 @@ func TestReadSelectionIgnoresToolbar(t *testing.T) {
 // reader what they had copied: the clipboard is saved before the copy and put
 // back after it.
 func TestCopyPutsTheClipboardBack(t *testing.T) {
-	a := newApp(loadConfig())
+	a := newApp(config.Load())
 	var steps []string
 	a.clipKeeper = func() func() {
 		steps = append(steps, "save")
@@ -220,7 +221,7 @@ func testProvider(t *testing.T, a *app) {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "no", http.StatusBadRequest)
 		}))
-		providers["test-card"] = Provider{Name: "Test", BaseURL: srv.URL, Model: "m"}
+		config.Providers["test-card"] = config.Provider{Name: "Test", BaseURL: srv.URL, Model: "m"}
 	})
 	a.cfg.Provider = "test-card"
 	a.cfg.APIKeys = map[string]string{"test-card": "k"}
@@ -234,7 +235,7 @@ func testProvider(t *testing.T, a *app) {
 // selectingMonitor is a running monitor over a fake app with text selected.
 func selectingMonitor(t *testing.T, action, text string) (*app, *monitor) {
 	t.Helper()
-	a := newApp(loadConfig())
+	a := newApp(config.Load())
 	testProvider(t, a)
 	a.cfg.SelectionAction = action
 	a.cfg.AppFilterMode = "include"
@@ -342,7 +343,7 @@ func TestNoGestureWhileOff(t *testing.T) {
 // TestPressAwayClosesTheCardWithMonitoringOff keeps the card from staying up
 // when monitoring is off: the pointer watch still sees the press beside it.
 func TestPressAwayClosesTheCardWithMonitoringOff(t *testing.T) {
-	a := newApp(loadConfig())
+	a := newApp(config.Load())
 	testProvider(t, a)
 	sys := &fakeDesktop{app: desktop.App{PID: 7, Name: "Safari"}}
 	m := newMonitor(a, sys)
@@ -367,7 +368,7 @@ func TestPressAwayClosesTheCardWithMonitoringOff(t *testing.T) {
 // TestOtherAppClosesTheCardWithMonitoringOff takes the card away when
 // another app comes to the front, monitoring on or off.
 func TestOtherAppClosesTheCardWithMonitoringOff(t *testing.T) {
-	a := newApp(loadConfig())
+	a := newApp(config.Load())
 	testProvider(t, a)
 	sys := &fakeDesktop{app: desktop.App{PID: 7, Name: "Safari"}}
 	m := newMonitor(a, sys)
@@ -387,7 +388,7 @@ func TestOtherAppClosesTheCardWithMonitoringOff(t *testing.T) {
 // TestClipboardAnswersAtThePointer opens the card for text that came from
 // outside a selection, and keeps where it came from for the history.
 func TestClipboardAnswersAtThePointer(t *testing.T) {
-	a := newApp(loadConfig())
+	a := newApp(config.Load())
 	testProvider(t, a)
 	a.answerAtPointer("The study shows that attention works.", "", "paste")
 

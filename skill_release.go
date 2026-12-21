@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"transreader-go/internal/apperr"
+	"transreader-go/internal/config"
 )
 
 const (
@@ -68,7 +69,7 @@ type skillState struct {
 	PreviousPath     string `json:"previousPath,omitempty"`
 }
 
-func skillStatePath() string { return filepath.Join(configDir(), "skill-state.json") }
+func skillStatePath() string { return filepath.Join(config.Dir(), "skill-state.json") }
 
 func loadSkillState() skillState {
 	var s skillState
@@ -80,7 +81,7 @@ func loadSkillState() skillState {
 }
 
 func saveSkillState(s skillState) error {
-	if err := os.MkdirAll(configDir(), 0o755); err != nil {
+	if err := os.MkdirAll(config.Dir(), 0o755); err != nil {
 		return err
 	}
 	data, err := json.MarshalIndent(s, "", "  ")
@@ -188,7 +189,7 @@ func skillPublicKey() (ed25519.PublicKey, error) {
 }
 
 func skillHTTPClient() *http.Client {
-	cfg := loadConfig()
+	cfg := config.Load()
 	if client, err := newChatClient(cfg); err == nil && client.http != nil {
 		return &http.Client{Transport: client.http.Transport, Timeout: 30 * time.Second}
 	}
@@ -431,7 +432,7 @@ func installSkillRelease(m skillReleaseManifest, tree string, now time.Time) (st
 		return "", "", nil
 	}
 
-	staging, err := os.MkdirTemp(configDir(), "skill-staging-")
+	staging, err := os.MkdirTemp(config.Dir(), "skill-staging-")
 	if err != nil {
 		return "", "", err
 	}
@@ -445,7 +446,7 @@ func installSkillRelease(m skillReleaseManifest, tree string, now time.Time) (st
 
 	backup := ""
 	if oldVersion != "" {
-		backup = filepath.Join(configDir(), "skill-backups", skillName,
+		backup = filepath.Join(config.Dir(), "skill-backups", skillName,
 			fmt.Sprintf("%s-%d", oldVersion, now.UnixNano()))
 		if err := copySkillDir(canonical, backup); err != nil {
 			return "", "", err

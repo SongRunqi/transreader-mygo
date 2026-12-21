@@ -7,12 +7,13 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
+	"transreader-go/internal/config"
 	"transreader-go/modules/desktop"
 )
 
 // barMonitor is a monitor in bar mode over a fake app with text selected.
 func barMonitor(text string) (*app, *monitor) {
-	a := newApp(loadConfig())
+	a := newApp(config.Load())
 	a.cfg.SelectionAction = "bar"
 	a.cfg.AppFilterMode = "include"
 	a.cfg.IncludedApps = nil
@@ -80,7 +81,7 @@ func TestBarLeavesWithTheApp(t *testing.T) {
 // TestFloatBarButtons checks what the bar offers: 查词 for a short phrase
 // only, and copying puts the text on the clipboard and closes the bar.
 func TestFloatBarButtons(t *testing.T) {
-	a := newApp(loadConfig())
+	a := newApp(config.Load())
 	a.offerSelection(barSelection{Text: "attention works", App: "Safari", PID: 7})
 	sel := *a.currentBar()
 	tt := ui.NewTester(a.floatBarView, barWidth(sel), barHeight)
@@ -156,7 +157,7 @@ func TestBarLayout(t *testing.T) {
 // plain surface on the first.
 func TestBarHoverFillsWithTheAccent(t *testing.T) {
 	for _, dark := range []bool{false, true} {
-		a := newApp(loadConfig())
+		a := newApp(config.Load())
 		a.offerSelection(barSelection{Text: "attention works", App: "Safari", PID: 7})
 		sel := *a.currentBar()
 		a.mu.Lock()
@@ -197,7 +198,7 @@ func TestBarHoverFillsWithTheAccent(t *testing.T) {
 // that was clicked. Shown again for a new selection with the pointer away,
 // no button may be lit.
 func TestBarLightsNoButtonTheWindowStillThinksHovered(t *testing.T) {
-	a := newApp(loadConfig())
+	a := newApp(config.Load())
 	a.offerSelection(barSelection{Text: "attention works", App: "Safari", PID: 7})
 	sel := *a.currentBar()
 	slots := barSlots(sel)

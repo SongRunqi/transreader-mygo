@@ -10,14 +10,6 @@ import (
 // This file and platform_windows.go hold what differs between macOS and
 // Windows in the app's own code; the rest is shared. macOS keeps what it had.
 
-// shortcutMods are the modifiers the default shortcuts use. Option+Command
-// alone clashes with the system and with Finder and Safari (⌥⌘W closes every
-// window, ⌥⌘V moves a file, ⌥⌘M minimizes all), so Control joins them.
-const shortcutMods = "ctrl+option+cmd"
-
-// oldShortcutMods are the modifiers earlier versions' defaults used.
-const oldShortcutMods = "option+cmd"
-
 // shortcutSymbols maps the config's modifier names to the symbols macOS
 // shows, written with no separator, as "⌥⌘T".
 var shortcutSymbols = map[string]string{

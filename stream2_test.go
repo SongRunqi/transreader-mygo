@@ -5,6 +5,8 @@ import (
 	"os"
 	"testing"
 	"time"
+
+	"transreader-go/internal/config"
 )
 
 // TestLiveStreamLong prints the event timeline for a paragraph, which is what
@@ -16,7 +18,7 @@ func TestLiveStreamLong(t *testing.T) {
 	const text = `The study shows that attention mechanisms, which were first proposed for translation, have become essential for most NLP tasks. ` +
 		`The encoder processes the input, while the decoder generates the output. ` +
 		`Training such models requires a large amount of data and compute, and the results improve with scale.`
-	cfg := loadConfig()
+	cfg := config.Load()
 	client, _ := newChatClient(cfg)
 	start := time.Now()
 	last := time.Duration(0)

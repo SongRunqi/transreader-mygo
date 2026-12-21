@@ -72,10 +72,6 @@ const (
 	barCopiedFor = 600 * time.Millisecond
 )
 
-// selectionBarEnabled reports whether a selection in another app shows the
-// bar, rather than opening the result card at once.
-func (c *Config) selectionBarEnabled() bool { return c.SelectionAction != "auto" }
-
 // offerSelection shows the bar for a selection made in another app.
 func (a *app) offerSelection(sel barSelection) {
 	sel.Text = strings.TrimSpace(sel.Text)

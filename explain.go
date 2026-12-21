@@ -86,7 +86,7 @@ func (a *app) askExplain() {
 	a.refresh()
 
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), a.cfg.timeout())
+		ctx, cancel := context.WithTimeout(context.Background(), a.cfg.Timeout())
 		defer cancel()
 
 		user := "句子：" + sentence + "\n选中片段：" + selected + "\n问题：" + question

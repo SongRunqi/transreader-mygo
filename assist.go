@@ -63,7 +63,7 @@ func (a *app) writingAssist() {
 	}
 	log.Printf("writing assist: %d chars from %s (chinese=%v whole=%v)", len(text), app.Name, chinese, wholeValue)
 
-	ctx, cancel := context.WithTimeout(context.Background(), a.cfg.timeout())
+	ctx, cancel := context.WithTimeout(context.Background(), a.cfg.Timeout())
 	defer cancel()
 
 	printed := ""

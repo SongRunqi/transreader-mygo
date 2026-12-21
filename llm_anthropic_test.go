@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"transreader-go/internal/config"
 )
 
 // TestStreamAnthropic checks the Messages API request and the reading of
@@ -27,9 +29,9 @@ func TestStreamAnthropic(t *testing.T) {
 			"event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n")
 	}))
 	defer srv.Close()
-	providers["test-anthropic"] = Provider{Name: "Test", BaseURL: srv.URL + "/v1", AnthropicURL: srv.URL + "/anthropic", Model: "m", Format: formatAnthropic}
-	defer delete(providers, "test-anthropic")
-	cfg := &Config{Provider: "test-anthropic", APIKeys: map[string]string{"test-anthropic": "k"}}
+	config.Providers["test-anthropic"] = config.Provider{Name: "Test", BaseURL: srv.URL + "/v1", AnthropicURL: srv.URL + "/anthropic", Model: "m", Format: config.FormatAnthropic}
+	defer delete(config.Providers, "test-anthropic")
+	cfg := &config.Config{Provider: "test-anthropic", APIKeys: map[string]string{"test-anthropic": "k"}}
 	client, _ := newChatClient(cfg)
 	var out string
 	if err := client.stream(context.Background(), cfg, "sys", "hi", 0, func(d string) { out += d }); err != nil {
@@ -52,9 +54,9 @@ func TestStreamAnthropic(t *testing.T) {
 	}
 
 	// The same provider in OpenAI format goes to chat completions.
-	cfg.APIFormats = map[string]string{"test-anthropic": formatOpenAI}
-	if cfg.baseURL() != srv.URL+"/v1" {
-		t.Errorf("openai base %q", cfg.baseURL())
+	cfg.APIFormats = map[string]string{"test-anthropic": config.FormatOpenAI}
+	if cfg.BaseURL() != srv.URL+"/v1" {
+		t.Errorf("openai base %q", cfg.BaseURL())
 	}
 }
 
@@ -63,8 +65,8 @@ func TestStreamAnthropicError(t *testing.T) {
 		fmt.Fprint(w, "event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"Overloaded\"}}\n\n")
 	}))
 	defer srv.Close()
-	cfg := &Config{Provider: "custom", APIKeys: map[string]string{"custom": "k"}, CustomModels: map[string]string{"custom": "m"},
-		APIFormats: map[string]string{"custom": formatAnthropic}, BaseURLs: map[string]string{"custom": srv.URL}}
+	cfg := &config.Config{Provider: "custom", APIKeys: map[string]string{"custom": "k"}, CustomModels: map[string]string{"custom": "m"},
+		APIFormats: map[string]string{"custom": config.FormatAnthropic}, BaseURLs: map[string]string{"custom": srv.URL}}
 	client, _ := newChatClient(cfg)
 	err := client.stream(context.Background(), cfg, "s", "u", 0, func(string) {})
 	if err == nil || err.Error() != "Overloaded" {
@@ -73,7 +75,7 @@ func TestStreamAnthropicError(t *testing.T) {
 }
 
 func TestAnthropicBodyForClaude(t *testing.T) {
-	cfg := &Config{Provider: "anthropic", APIKeys: map[string]string{}, CustomModels: map[string]string{}}
+	cfg := &config.Config{Provider: "anthropic", APIKeys: map[string]string{}, CustomModels: map[string]string{}}
 	b := anthropicBody(cfg, "s", "u")
 	if b.Model != "claude-opus-5-5" || b.MaxTokens != 32000 || b.Thinking != nil || b.Output == nil || b.Output.Effort != "low" {
 		t.Errorf("body %+v", b)
