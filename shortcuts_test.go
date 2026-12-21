@@ -129,11 +129,13 @@ func TestOtherTabsScroll(t *testing.T) {
 	t.Run("reading", func(t *testing.T) {
 		a := newTestApp()
 		for i := 0; i < 40; i++ {
-			a.history = append(a.history, historyEntry{
-				Timestamp: time.Date(2026, 12, 1, 12, i, 0, 0, time.Local),
+			a.reading.rows = append(a.reading.rows, translationRow{
+				ID:        int64(40 - i),
+				At:        time.Date(2026, 12, 1, 12, i, 0, 0, time.Local),
 				Sentences: []Sentence{{EN: fmt.Sprintf("sentence %02d", i), ZH: "译文"}},
 			})
 		}
+		a.reading.showZH = true
 		a.tab = tabReading
 		assertScrolls(t, a, "sentence 39")
 	})
