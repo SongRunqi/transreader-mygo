@@ -221,7 +221,7 @@ gh secret set MYGO_UPDATER_PRIVATE_KEY < ~/Library/Application\ Support/mygo/upd
 | `monitor.go` | 划词监控 |
 | `assist.go` | 写作辅助、截图翻译、剪贴板翻译 |
 | `word.go` / `vocab.go` / `history.go` | 查词、词库、历史与统计 |
-| `llm.go` / `translate.go` / `prompt.go` | 流式调用与 JSON 解析；`prompt.go` 的提示词由 `translator.py` 生成，「翻译」模式的提示词在 `translate.go` |
+| `llm.go` / `translate.go` / `prompt.go` | 流式调用与 JSON 解析；`prompt.go` 的提示词最初由 Python 版的 `translator.py` 生成，现在直接在这里改，「翻译」模式的提示词在 `translate.go` |
 | `config.go` | 读写 `~/.transreader/config.json` |
 | `external.go` / `notify.go` / `actions.go` | 深链与本地 HTTP、通知、PopClip 安装 |
 | `cli*.go` / `learn.go` / `grammar_tags.go` | 命令行、学习记录、语法标签与历史摘要 |

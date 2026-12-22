@@ -123,16 +123,34 @@ const promptGrammarDeepL = "你是专业英文阅读教练，帮助中文母语�
 	"            {\"role\": \"表语\", \"en\": \"essential\", \"zh\": \"关键的\"}\n" +
 	"          ]\n        },\n" +
 	"        {\"role\": \"标点\", \"en\": \".\", \"zh\": \"。\"}\n      ]\n    },\n" +
-	"    \"tip\": \"that 引导宾语从句作 shows 的宾语；从句内 which 引导非限制性定语从句修饰 attention mechanisms。\"\n  }\n]\n```\n\n" +
+	"    \"tip\": \"that 引导宾语从句作 shows 的宾语；从句内 which 引导非限制性定语从句修饰 attention mechanisms。\"\n  },\n  {\n" +
+	"    \"en\": \"Let's discuss it tomorrow.\",\n" +
+	"    \"structure\": \"祈使句（Let's 表建议：let + 宾语 + 宾语补足语）\",\n" +
+	"    \"tense\": \"无（祈使句）\",\n" +
+	"    \"analysis\": {\n      \"chunks\": [\n" +
+	"        {\"role\": \"谓语\", \"en\": \"Let\", \"zh\": \"让\"},\n" +
+	"        {\"role\": \"宾语\", \"en\": \"'s\", \"zh\": \"我们（us 的缩写）\"},\n" +
+	"        {\n          \"role\": \"宾语补足语\",\n          \"children\": [\n" +
+	"            {\"role\": \"动词原形\", \"en\": \"discuss\", \"zh\": \"讨论\"},\n" +
+	"            {\"role\": \"宾语\", \"en\": \"it\", \"zh\": \"它（这件事）\"},\n" +
+	"            {\"role\": \"时间状语\", \"en\": \"tomorrow\", \"zh\": \"明天\"}\n" +
+	"          ]\n        },\n" +
+	"        {\"role\": \"标点\", \"en\": \".\", \"zh\": \"。\"}\n      ]\n    },\n" +
+	"    \"tip\": \"Let's = Let us，省略了主语 you；Let 是谓语，'s（us）是宾语，不带 to 的不定式 discuss it tomorrow 作宾语补足语。祈使句没有时态，tomorrow 只说明建议的时间。\"\n  }\n]\n```\n\n" +
 	"## 规则\n" +
 	"1. 输入有几句就输出几个对象，顺序一致，不合并不拆分。`en` 照抄原文句子。不要输出 `zh` 字段（译文已有）。\n" +
 	"2. 意群的 `zh` 是该片段的中文释义，尽量与给出的译文用词一致。\n" +
 	"3. `analysis` 只含 `chunks` 数组。叶子节点含 `role`、`en`、`zh`；分支节点**只含 `role` 和 `children`，不输出 `en`/`zh`**。所有叶子 en 拼接须覆盖完整原文。\n" +
-	"4. `structure`(句型概述)、`tense`(时态语态)、`tip`(语法提示) 与 `en` 同级。\n" +
+	"4. `structure`(句型概述)、`tense`(时态语态)、`tip`(语法提示) 与 `en` 同级。没有时态的句子（如祈使句）`tense` 写「无（祈使句）」，不要硬套时态。\n" +
 	"5. **递归拆分**：含内部结构的 chunk **必须**用 `children` 拆分，包括：从句（宾语/定语/状语/主语/表语/同位语从句等）、并列结构（并列谓语/分句/宾语等）、复杂短语（介词短语含从句、不定式、分词短语等）。children 内仍有结构则继续嵌套。**禁止**将从句或并列分句的成分平铺在顶层 chunks。\n" +
 	"6. 连词（and/but/or/while/because/although 等）单独作 chunk，role\"连词\"；从句引导词（which/that/who/when 等）放在 children 内，role\"引导词\"。\n" +
-	"7. 如果某句不是英文或没有可分析的结构，`analysis.chunks` 给一个整体 chunk，`tip` 说明即可。\n" +
-	"8. 只输出 JSON，不要输出任何其他内容，不要用 markdown 代码块包裹。\n"
+	"7. **祈使句与缩写**：\n" +
+	"   - 祈使句（Close the window. / Please check the log. / Don't touch it.）省略了主语 you：不要补出主语 chunk，也不要把动词标成主语；动词原形作「谓语」。`structure` 写「祈使句」，`tense` 写「无（祈使句）」，不要写一般现在时或将来时。\n" +
+	"   - Let 型祈使句（Let's / Let us / Let me / Let them …）：Let 作「谓语」，us/'s/me/them 作「宾语」，后面的动词原形短语（不带 to 的不定式）作「宾语补足语」，用 children 继续拆。\n" +
+	"   - 代词和动词的缩写（Let's、it's、I'm、we'll、they've 等）两部分是不同成分，**必须**拆成两个叶子：en 只在原文上切开、不改写（Let + 's，it + 's，I + 'm），zh 写出完整形式，如 's 写「我们（us 的缩写）」。叶子 en 依次拼接仍等于原文。\n" +
+	"   - 助动词或系动词与 not 的缩写（don't、can't、won't、isn't 等）不拆，归入谓语，如 \"don't touch\" 整体作「谓语」。\n" +
+	"8. 如果某句不是英文或没有可分析的结构，`analysis.chunks` 给一个整体 chunk，`tip` 说明即可。\n" +
+	"9. 只输出 JSON，不要输出任何其他内容，不要用 markdown 代码块包裹。\n"
 
 // abbreviations end with a full stop that does not end the sentence.
 var abbreviations = map[string]bool{
