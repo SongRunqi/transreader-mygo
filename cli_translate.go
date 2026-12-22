@@ -54,7 +54,7 @@ func sentencesForCLI(sentences []Sentence, compact bool) []cliSentence {
 // --no-save is given, so a skill can find what it translated last time.
 func cmdTranslate(c *cliContext, args []string) (any, []string, error) {
 	fs := c.flagSet("translate")
-	mode := fs.String("mode", "", "read or analyze")
+	mode := fs.String("mode", config.DisplayAnalyze, "analyze (translation with grammar) or translate (translation only)")
 	file := fs.String("f", "", "read the text from a file, or - for stdin")
 	timeout := fs.Int("timeout", 0, "seconds to wait for the provider")
 	noSave := fs.Bool("no-save", false, "do not add the translation to the history")
@@ -64,8 +64,12 @@ func cmdTranslate(c *cliContext, args []string) (any, []string, error) {
 	if err := c.parse(fs, args); err != nil {
 		return nil, nil, err
 	}
-	if *mode != "" && *mode != "read" && *mode != "analyze" {
-		return nil, nil, apperr.WithHint("usage", "--mode 只能是 read 或 analyze", "")
+	// "read" is the old name of what analyze shows now, kept so scripts
+	// written for it still run.
+	switch *mode {
+	case config.DisplayTranslate, config.DisplayAnalyze, "read":
+	default:
+		return nil, nil, apperr.WithHint("usage", "--mode 只能是 translate 或 analyze", "")
 	}
 	if *engine != "" && *engine != config.EngineAI && *engine != config.EngineDeepL {
 		return nil, nil, apperr.WithHint("usage", "--engine 只能是 ai 或 deepl", "")
@@ -77,9 +81,10 @@ func cmdTranslate(c *cliContext, args []string) (any, []string, error) {
 	}
 
 	cfg := config.Load()
-	if *mode != "" {
-		cfg.DisplayMode = *mode
-	}
+	// The CLI analyses unless told not to, whatever the app displays: the
+	// skill that calls it reads the grammar, and 显示 is how the app's own
+	// windows look.
+	cfg.DisplayMode = config.NormalizeDisplayMode(*mode)
 	if *engine != "" {
 		cfg.Engine = *engine
 	}
@@ -121,12 +126,16 @@ func cmdTranslate(c *cliContext, args []string) (any, []string, error) {
 		"provider":   cfg.ProviderName(),
 		"model":      cfg.Model(),
 		"elapsedMs":  elapsed.Milliseconds(),
-		"sentences":  sentencesForCLI(sentences, *compact),
+		"sentences":  sentencesForCLI(sentences, *compact || cfg.TranslateOnly()),
 		"characters": len([]rune(text)),
 		"engine":     cfg.Engine,
+		"mode":       cfg.DisplayMode,
 	}
 	if cfg.UseDeepL() {
-		if !cfg.AIReady() {
+		if cfg.TranslateOnly() {
+			// DeepL alone translated: no model was asked.
+			data["provider"], data["model"] = "", ""
+		} else if !cfg.AIReady() {
 			data["provider"], data["model"] = "", ""
 			warnings = append(warnings, "AI 服务商未配置，只有 DeepL 译文，没有语法分析")
 		}

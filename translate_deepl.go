@@ -11,7 +11,7 @@ import (
 )
 
 // translate translates text with the engine the config picks: the model,
-// or DeepL with the model analysing the grammar. Both report the same
+// or DeepL with the model analysing the grammar in 分析. Both report the same
 // updates, so the window and the CLI need not know which ran.
 func translate(ctx context.Context, c *config.Config, client *chatClient, text string, onUpdate func(StreamUpdate)) error {
 	if c.UseDeepL() {
@@ -28,9 +28,9 @@ func (e *analysisError) Error() string { return "语法分析没有完成：" + 
 func (e *analysisError) Unwrap() error { return e.err }
 
 // translateDeepL has DeepL translate text a sentence at a time, shows the
-// translations at once, and then has the model analyse the grammar of each
-// sentence, keeping DeepL's translation. Without a model configured the
-// translation is all there is.
+// translations at once, and then, in 分析, has the model analyse the grammar
+// of each sentence, keeping DeepL's translation. In 翻译, or without a model
+// configured, the translation is all there is.
 func translateDeepL(ctx context.Context, c *config.Config, client *chatClient, text string, onUpdate func(StreamUpdate)) error {
 	sources := splitSentences(text)
 	if len(sources) == 0 {
@@ -50,7 +50,9 @@ func translateDeepL(ctx context.Context, c *config.Config, client *chatClient, t
 	for i := range sources {
 		onUpdate(StreamUpdate{Idx: i, Final: &Sentence{EN: sources[i], ZH: zh[i]}})
 	}
-	if !c.AIReady() {
+	// In 翻译 the translation is all that is wanted; without a model
+	// configured it is all there is.
+	if c.TranslateOnly() || !c.AIReady() {
 		return nil
 	}
 	// An empty revision says the analysis has begun, before its first word.

@@ -43,17 +43,34 @@ type Sentence struct {
 	Explanations []Explanation `json:"explanations,omitempty"`
 }
 
-// systemPromptFor picks the prompt for the display mode, letting a custom prompt
-// from the config override both.
+// systemPromptFor picks the prompt for the display mode: the translation alone
+// in 翻译, the translation with its grammar in 分析. A custom prompt from the
+// config overrides both.
 func systemPromptFor(c *config.Config) string {
 	if c.SystemPrompt != nil && strings.TrimSpace(*c.SystemPrompt) != "" {
 		return *c.SystemPrompt
 	}
-	if c.DisplayMode == "analyze" {
-		return promptAnalyze
+	if c.TranslateOnly() {
+		return promptTranslate
 	}
 	return promptRead
 }
+
+// promptTranslate is the prompt of the 翻译 display mode: the translation of
+// each sentence and nothing more, in the same JSON the reading prompt writes, so
+// the parser and the window need nothing of their own.
+const promptTranslate = "你是专业的英译中翻译，帮助中文母语技术学习者阅读英文。\n\n" +
+	"## 任务\n将英文文本**逐句翻译**为中文。只翻译，不做任何语法分析。\n\n" +
+	"## 输出格式\nJSON 数组，每句一个对象，只有 `en` 和 `zh` 两个字段，字段顺序 `en` → `zh`：\n```json\n[\n" +
+	"  {\n    \"en\": \"The study shows that attention mechanisms, which were first proposed for translation, have become essential for most NLP tasks.\",\n" +
+	"    \"zh\": \"该研究表明，注意力机制——最初为翻译提出——已成为大多数 NLP 任务的关键。\"\n  },\n" +
+	"  {\n    \"en\": \"The encoder processes the input, while the decoder generates the output.\",\n" +
+	"    \"zh\": \"编码器处理输入，而解码器生成输出。\"\n  }\n]\n```\n\n" +
+	"## 规则\n" +
+	"1. 按原文句子边界逐句翻译，不合并不拆分。`en` 照抄原文句子。\n" +
+	"2. `zh`：自然流畅的中文意译。技术术语保留英文并括号注中文，如 \"attention mechanism（注意力机制）\"。\n" +
+	"3. 不要输出 `structure`、`tense`、`analysis`、`tip` 或任何其他字段。\n" +
+	"4. 只输出 JSON，不要输出任何其他内容，不要用 markdown 代码块包裹。\n"
 
 // StreamUpdate is one step of a sentence streaming in. The model writes the
 // JSON a piece at a time, so the window shows the sentence, then its tags, then
@@ -97,10 +114,7 @@ func translateStream(ctx context.Context, c *config.Config, client *chatClient, 
 // writing assist uses: it replaces what the user is editing instead of adding
 // to the reading list.
 func translateStreamWith(ctx context.Context, c *config.Config, client *chatClient, text, systemPrompt string, onUpdate func(StreamUpdate)) error {
-	p := &streamParser{
-		analysisFirst: c.DisplayMode == "analyze" && systemPrompt == systemPromptFor(c),
-		sources:       splitSourceSentences(text),
-	}
+	p := &streamParser{sources: splitSourceSentences(text)}
 	return client.stream(ctx, c, systemPrompt, text, 0.3, func(piece string) {
 		p.feed(piece, onUpdate)
 	})
@@ -109,9 +123,8 @@ func translateStreamWith(ctx context.Context, c *config.Config, client *chatClie
 // streamParser turns the model's JSON, written a piece at a time, into the
 // updates the window draws.
 type streamParser struct {
-	analysisFirst bool
-	sources       []string
-	buf           string
+	sources []string
+	buf     string
 
 	idx            int
 	chunksEmitted  int
@@ -153,14 +166,8 @@ func (p *streamParser) feed(piece string, emit func(StreamUpdate)) {
 		return
 	}
 
-	if p.analysisFirst {
-		p.analysis(emit)
-		p.streamText(emit, true)
-		p.partialSentence(emit, true)
-		return
-	}
-	p.streamText(emit, false)
-	p.partialSentence(emit, false)
+	p.streamText(emit)
+	p.partialSentence(emit)
 	p.analysis(emit)
 }
 
@@ -174,11 +181,8 @@ func (p *streamParser) nextSentence() {
 }
 
 // streamText reports the en and zh as they are written, before both close.
-func (p *streamParser) streamText(emit func(StreamUpdate), topLevel bool) {
+func (p *streamParser) streamText(emit func(StreamUpdate)) {
 	read := extractPartialString
-	if topLevel {
-		read = extractTopLevelString
-	}
 	update := StreamUpdate{Idx: p.idx}
 	if en, _ := read(p.buf, "en"); en != nil && *en != p.enStreamed {
 		p.enStreamed = *en
@@ -194,7 +198,7 @@ func (p *streamParser) streamText(emit func(StreamUpdate), topLevel bool) {
 }
 
 // partialSentence reports the sentence once both en and zh are complete.
-func (p *streamParser) partialSentence(emit func(StreamUpdate), topLevel bool) {
+func (p *streamParser) partialSentence(emit func(StreamUpdate)) {
 	if p.partialEmitted {
 		return
 	}

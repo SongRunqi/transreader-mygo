@@ -550,6 +550,7 @@ func (a *app) cardTextBody(c *ui.Context, pal palette, card *resultCard) {
 	analyzing, note := it.analyzing, it.Note
 	grammarHidden := a.cfg.CardGrammarHidden
 	treeOpen := a.cfg.CardTreeExpanded
+	translateOnly := a.cfg.TranslateOnly()
 	a.mu.Unlock()
 
 	// The finished sentences are the model's; after them comes the one being
@@ -588,7 +589,7 @@ func (a *app) cardTextBody(c *ui.Context, pal palette, card *resultCard) {
 			default:
 				en = plan.pending[j-len(parts)]
 			}
-			a.cardSentence(c, pal, it, part, id, en, j, status, grammarHidden, treeOpen)
+			a.cardSentence(c, pal, it, part, id, en, j, status, grammarHidden, treeOpen, translateOnly)
 		}
 		if note != "" {
 			ui.Text(c, note).FontSize(12).LineHeight(1.5).TextColor(pal.muted).Margin(2, 0, 0, 0)
@@ -693,10 +694,10 @@ func cloneChunks(chunks []Chunk) []Chunk {
 }
 
 // cardSentence draws one sentence: its English word by word, what was
-// looked up or picked in it, its Chinese or the bar that holds its place, and
-// its grammar as far as it has been written. part is nil for a sentence the
+// looked up or picked in it, its Chinese or the bar that holds its place, and,
+// in 分析, its grammar as far as it has been written. part is nil for a sentence the
 // model has not reached.
-func (a *app) cardSentence(c *ui.Context, pal palette, it *item, part *cardPart, id *Sentence, en string, index int, status string, grammarHidden, treeOpen bool) {
+func (a *app) cardSentence(c *ui.Context, pal palette, it *item, part *cardPart, id *Sentence, en string, index int, status string, grammarHidden, treeOpen, translateOnly bool) {
 	ui.Column(c).Margin(0, 0, 14, 0).Children(func() {
 		if en != "" {
 			a.cardWords(c, pal, it, id, en, index)
@@ -718,7 +719,7 @@ func (a *app) cardSentence(c *ui.Context, pal palette, it *item, part *cardPart,
 			return
 		}
 		s := &part.s
-		if len(s.Analysis.Chunks) == 0 && s.Structure == "" && strings.TrimSpace(s.Tip) == "" {
+		if translateOnly || len(s.Analysis.Chunks) == 0 && s.Structure == "" && strings.TrimSpace(s.Tip) == "" {
 			return
 		}
 		a.cardGrammar(c, pal, it, s, index, grammarHidden, treeOpen)

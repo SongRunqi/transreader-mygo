@@ -37,7 +37,7 @@ type settingsState struct {
 	DeepLDraft string
 	DeepLError string
 
-	DisplayMode int // 0 read, 1 analyze
+	DisplayMode int // 0 translate, 1 analyze
 	// TreeExpanded opens the result card's grammar tree to its second level.
 	TreeExpanded bool
 
@@ -136,8 +136,8 @@ func (a *app) settingsSections() []settingsSection {
 			[]string{"服务商", "接口格式", "接口地址", "API Key", "模型", "测试连接", "DeepSeek", "MiniMax", "GLM", "Kimi", "Anthropic", "Claude", "OpenAI", "自定义"}},
 		{"engine", "翻译引擎", "谁来翻译：AI 模型，或者 DeepL 加 AI 语法分析。", lineIconTranslate,
 			[]string{"翻译引擎", "DeepL", "DeepL API Key", "用量", "余额", "额度"}},
-		{"display", "显示", "翻译卡片先给你看什么。", lineIconCard,
-			[]string{"翻译卡片", "阅读模式", "分析模式", "语法树默认展开", "划词结果卡"}},
+		{"display", "显示", "只看译文，还是连语法一起分析。", lineIconCard,
+			[]string{"翻译卡片", "翻译", "分析", "只看译文", "语法分析", "语法树默认展开", "划词结果卡"}},
 		{"shortcuts", "快捷键", "在任何应用里都能用的全局快捷键。", lineIconKeyboard, shortcutWords},
 		{"monitor", "划词", "在别的应用里选中文字时，TransReader 怎么接手。", lineIconCursor,
 			[]string{"划词监控", "选中文字后", "应用范围", "应用", "网址", "排除"}},
@@ -182,7 +182,7 @@ func (a *app) formFromConfig() settingsState {
 		engine = 1
 	}
 	display := 0
-	if a.cfg.DisplayMode == "analyze" {
+	if !a.cfg.TranslateOnly() {
 		display = 1
 	}
 	appMode := 0
@@ -599,26 +599,31 @@ func providerID(name string) string {
 func (s *setCtx) displayPage() {
 	c, pal, a, form := s.c, s.pal, s.a, s.form
 	s.card(func() {
-		s.row("翻译卡片", "打开卡片时先看到的内容。", func() {
-			if pillSegmented(c, pal, &form.DisplayMode, 220, "阅读模式", "分析模式").Changed() {
+		s.row("翻译卡片", "翻译只给译文；分析再加上句型、时态、语法树和提示。", func() {
+			if pillSegmented(c, pal, &form.DisplayMode, 220, "翻译", "分析").Changed() {
 				a.commitSettings()
 			}
 		})
 		ui.Box(c).Padding(4, 14, 14).Children(func() { displayPreview(c, pal, form.DisplayMode) })
 	})
-	s.card(func() {
-		s.row("语法树默认展开", "划词结果卡里的语法树打开时就展开到第二层；关掉只显示第一层。", func() {
-			if ui.Switch(c, &form.TreeExpanded).Label("语法树默认展开").Changed() {
-				a.commitSettings()
-			}
+	// The tree has nothing to open in 翻译, which draws none.
+	s.reveal("display-tree", form.DisplayMode == 1, func() {
+		s.card(func() {
+			s.row("语法树默认展开", "划词结果卡里的语法树打开时就展开到第二层；关掉只显示第一层。", func() {
+				if ui.Switch(c, &form.TreeExpanded).Label("语法树默认展开").Changed() {
+					a.commitSettings()
+				}
+			})
 		})
 	})
 }
 
 // displayPreview is a small card in the mode chosen, which fades into the
-// other when the mode changes.
+// other when the mode changes: 翻译 is the sentence and its translation, 分析
+// the same with the tags and the start of the tree under it, as a card draws
+// them.
 func displayPreview(c *ui.Context, pal palette, mode int) {
-	frame := ui.Box(c).Height(92).Radius(8).Background(pal.bg).Border(1, pal.border).Clip()
+	frame := ui.Box(c).Height(124).Radius(8).Background(pal.bg).Border(1, pal.border).Clip()
 	frame.Children(func() {
 		body := ui.Column(c.Key(mode)).Absolute().Fill().Padding(12, 14).Gap(8)
 		body.Transition(ui.ElementTransition{
@@ -627,26 +632,36 @@ func displayPreview(c *ui.Context, pal palette, mode int) {
 			Exit:     &ui.Motion{Opacity: 0, Y: -4},
 		})
 		body.Children(func() {
+			ui.Text(c, "The study shows that sleep helps memory.").FontSize(13).TextColor(pal.text)
+			ui.Text(c, "研究表明，睡眠有助于记忆。").FontSize(12.5).TextColor(pal.muted)
 			if mode == 0 {
-				ui.Text(c, "The study shows that sleep helps memory.").FontSize(13).TextColor(pal.text)
-				ui.Text(c, "研究表明，睡眠有助于记忆。").FontSize(12.5).TextColor(pal.muted)
 				return
 			}
+			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+				previewTag(c, pal, "主谓宾", pal.muted)
+				previewTag(c, pal, "一般现在时", pal.tense)
+			})
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 				chip(c, "The study", "主", pal.roleS)
 				chip(c, "shows", "谓", pal.roleV)
 				chip(c, "that sleep helps memory", "宾从", pal.roleO)
 			})
-			ui.Text(c, "一般现在时 · 主谓宾，that 引导宾语从句").FontSize(11.5).TextColor(pal.muted)
 		})
 	})
 }
 
+// chip is a piece of the preview's tree: its text in its role's colour, the
+// role beside it.
 func chip(c *ui.Context, text, role string, color ui.Color) {
-	ui.Column(c).Gap(2).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, text).FontSize(12).TextColor(color).Padding(2, 6).Radius(5).Background(color.Alpha(0.12))
+	ui.Row(c).Gap(3).AlignItems(ui.Center).Padding(2, 6).Radius(5).Background(color.Alpha(0.12)).Children(func() {
 		ui.Text(c, role).FontSize(10).TextColor(color)
+		ui.Text(c, text).FontSize(12).TextColor(color)
 	})
+}
+
+// previewTag is one of the preview's structure and tense pills.
+func previewTag(c *ui.Context, pal palette, text string, color ui.Color) {
+	ui.Text(c, text).FontSize(10.5).TextColor(color).Padding(1, 8).Radius(4).Background(pal.secondaryBtn)
 }
 
 // ─── 快捷键 ───
@@ -1155,9 +1170,9 @@ func (a *app) applySettings(form settingsState) {
 	}
 	a.cfg.DeepLKeys = config.CleanKeys(form.DeepLKeys)
 	if form.DisplayMode == 1 {
-		a.cfg.DisplayMode = "analyze"
+		a.cfg.DisplayMode = config.DisplayAnalyze
 	} else {
-		a.cfg.DisplayMode = "read"
+		a.cfg.DisplayMode = config.DisplayTranslate
 	}
 	a.cfg.CardTreeExpanded = form.TreeExpanded
 	a.cfg.MonitorEnabled = form.Monitor

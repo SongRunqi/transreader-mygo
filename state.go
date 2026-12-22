@@ -595,13 +595,11 @@ func (a *app) setStatus(msg string) {
 	a.refresh()
 }
 
-// displayMode is the mode the window renders in: "read" shows the sentence
-// first, "analyze" the grammar tree first.
-func (a *app) displayMode() string {
-	if a.cfg.DisplayMode == "analyze" {
-		return "analyze"
-	}
-	return "read"
+// translateOnly reports whether the window shows translations alone: in 翻译
+// the grammar is neither asked for nor drawn, even for a sentence the history
+// kept with its grammar.
+func (a *app) translateOnly() bool {
+	return a.cfg.TranslateOnly()
 }
 
 // joinNonEmpty joins the parts that have text, for a line of meta information.

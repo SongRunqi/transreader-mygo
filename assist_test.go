@@ -18,7 +18,7 @@ func TestWritingAssistCorrectsEnglish(t *testing.T) {
 		t.Skip("set TR_DESKTOP=1 to drive TextEdit")
 	}
 	cfg := config.Load()
-	cfg.DisplayMode = "read"
+	cfg.DisplayMode = config.DisplayAnalyze
 	run := func(script string) {
 		cmd := exec.Command("osascript", "-e", script)
 		if out, err := cmd.CombinedOutput(); err != nil {
