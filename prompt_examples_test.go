@@ -61,19 +61,14 @@ func TestPromptExamplesCoverTheirSentence(t *testing.T) {
 	}
 }
 
-// TestAnalysisPromptsShareImperativeRules checks that both prompts the 分析
-// mode can use tell the model the same thing about imperatives and
-// contractions.
-func TestAnalysisPromptsShareImperativeRules(t *testing.T) {
-	rule := func(p string) string {
-		i := strings.Index(p, "**祈使句与缩写**")
-		if i < 0 {
-			t.Fatal("prompt has no imperative rule")
+// TestAnalysisPromptsShareTheMethod checks that both prompts 分析 can use
+// teach the same way to analyse, and the same tree.
+func TestAnalysisPromptsShareTheMethod(t *testing.T) {
+	for name, prompt := range map[string]string{"read": promptRead, "deepl": promptGrammarDeepL} {
+		for _, part := range []string{analysisMethod, analysisTreeRule, analysisSplitRules} {
+			if !strings.Contains(prompt, part) {
+				t.Errorf("%s prompt lacks %.40q", name, part)
+			}
 		}
-		j := strings.Index(p[i:], "\n8. ")
-		return p[i : i+j]
-	}
-	if rule(promptRead) != rule(promptGrammarDeepL) {
-		t.Error("the reading and DeepL prompts word the imperative rule differently")
 	}
 }

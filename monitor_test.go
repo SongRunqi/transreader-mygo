@@ -400,3 +400,59 @@ func TestClipboardAnswersAtThePointer(t *testing.T) {
 		t.Errorf("item source=%q inCard=%v", card.Item.Source, card.Item.inCard)
 	}
 }
+
+// TestReadSelectionKeepsBlockBreaks copies when a web page's selection
+// comes back with a heading run into the line under it, and takes the copy,
+// which keeps the line break.
+func TestReadSelectionKeepsBlockBreaks(t *testing.T) {
+	sys := &fakeDesktop{copied: "The basics\nGet done ahead of Claude."}
+	m := &monitor{desktop: sys}
+	web := fakeTarget{text: desktop.Text{Value: "The basicsGet done ahead of Claude.", Role: "AXWebArea"}}
+
+	if got := m.readSelection(desktop.App{PID: 1}, web); got != sys.copied {
+		t.Errorf("selection = %q, want the copy %q", got, sys.copied)
+	}
+}
+
+// TestReadSelectionKeepsGluedTextWhenTheCopyDiffers keeps what the
+// accessibility API read when the copy is some other text.
+func TestReadSelectionKeepsGluedTextWhenTheCopyDiffers(t *testing.T) {
+	sys := &fakeDesktop{copied: "something else entirely"}
+	m := &monitor{desktop: sys}
+	web := fakeTarget{text: desktop.Text{Value: "The basicsGet done.", Role: "AXWebArea"}}
+
+	if got := m.readSelection(desktop.App{PID: 1}, web); got != "The basicsGet done." {
+		t.Errorf("selection = %q", got)
+	}
+}
+
+// TestReadSelectionDoesNotCopyOrdinaryText reads a selection straight, with
+// no copy, when nothing in it looks run together: a camel-case word or a
+// native text field's selection is left as it is.
+func TestReadSelectionDoesNotCopyOrdinaryText(t *testing.T) {
+	for _, tc := range []desktop.Text{
+		{Value: "Let's discuss it tomorrow.", Role: "AXWebArea"},
+		{Value: "JavaScript", Role: "AXWebArea"},
+		{Value: "The basicsGet done.", Role: "AXTextArea"},
+	} {
+		sys := &fakeDesktop{copied: "copied"}
+		m := &monitor{desktop: sys}
+		if got := m.readSelection(desktop.App{PID: 1}, fakeTarget{text: tc}); got != tc.Value {
+			t.Errorf("selection = %q, want %q", got, tc.Value)
+		}
+		if sys.calls != 0 {
+			t.Errorf("%q: copied %d times, want 0", tc.Value, sys.calls)
+		}
+	}
+}
+
+// TestReadSelectionCamelCaseInASentence may copy over a name like GitHub,
+// which looks glued, but the text the reader gets is the same.
+func TestReadSelectionCamelCaseInASentence(t *testing.T) {
+	sys := &fakeDesktop{copied: "We use GitHub Actions."}
+	m := &monitor{desktop: sys}
+	web := fakeTarget{text: desktop.Text{Value: "We use GitHub Actions.", Role: "AXWebArea"}}
+	if got := m.readSelection(desktop.App{PID: 1}, web); got != "We use GitHub Actions." {
+		t.Errorf("selection = %q", got)
+	}
+}

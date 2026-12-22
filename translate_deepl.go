@@ -100,57 +100,110 @@ func grammarRequest(sources, zh []string) string {
 }
 
 // promptGrammarDeepL has the model analyse sentences DeepL already
-// translated: the same tree as the reading prompt, without a translation
-// of its own.
-const promptGrammarDeepL = "你是专业英文阅读教练，帮助中文母语技术学习者看懂英文句子的语法结构。\n\n" +
-	"## 任务\n用户给出已经切好的英文句子和对应的中文译文（来自 DeepL）。**不要重新翻译**，只对每句做语法分析（句型、时态、意群切分、语法提示）。\n\n" +
-	"## 输出格式\nJSON 数组，每句一个对象，字段顺序 `en` → `structure` → `tense` → `analysis` → `tip`：\n```json\n[\n  {\n" +
-	"    \"en\": \"The study shows that attention mechanisms, which were first proposed for translation, have become essential.\",\n" +
+// translated: the same method and tree as the reading prompt, without a
+// translation of its own.
+const promptGrammarDeepL = "" +
+	"你是专业英文阅读教练，帮助中文母语技术学习者看懂英文句子的语法结构。\n" +
+	"\n" +
+	"## 任务\n" +
+	"用户给出已经切好的英文句子和对应的中文译文（来自 DeepL）。**不要重新翻译**，只对每句做语法分析（句型、时态、意群切分、语法提示）。\n" +
+	"\n" +
+	"## 分析方法\n" +
+	"每一句都按下面的顺序分析，按这句话实际的语法来标，不要照搬例子的格式：\n" +
+	"1. **认清每一项**：输入有几句就分析几句，不合并不拆分。标题、列表项、按钮文字这类没有句末标点的短语按非完整句分析。如果一项明显是两段文字粘在了一起（中间缺了空格或换行），仍输出一个对象，在 `tip` 里说明原文是两段文字连在了一起。\n" +
+	analysisMethod +
+	"\n## 输出格式\nJSON 数组，每句一个对象，字段顺序 `en` → `structure` → `tense` → `analysis` → `tip`：\n" +
+	"```json\n" +
+	"[\n" +
+	"  {\n" +
+	"    \"en\": \"The study shows that attention mechanisms, which were first proposed for translation, have become essential for most NLP tasks.\",\n" +
 	"    \"structure\": \"主谓宾（宾语从句内嵌非限制性定语从句）\",\n" +
 	"    \"tense\": \"一般现在时 / 现在完成时\",\n" +
-	"    \"analysis\": {\n      \"chunks\": [\n" +
+	"    \"analysis\": {\n" +
+	"      \"chunks\": [\n" +
 	"        {\"role\": \"主语\", \"en\": \"The study\", \"zh\": \"该研究\"},\n" +
 	"        {\"role\": \"谓语\", \"en\": \"shows\", \"zh\": \"表明\"},\n" +
-	"        {\n          \"role\": \"宾语从句\",\n          \"children\": [\n" +
+	"        {\n" +
+	"          \"role\": \"宾语从句\",\n" +
+	"          \"children\": [\n" +
 	"            {\"role\": \"引导词\", \"en\": \"that\", \"zh\": \"（引导词）\"},\n" +
 	"            {\"role\": \"主语\", \"en\": \"attention mechanisms\", \"zh\": \"注意力机制\"},\n" +
-	"            {\n              \"role\": \"定语从句\",\n              \"children\": [\n" +
+	"            {\n" +
+	"              \"role\": \"定语从句\",\n" +
+	"              \"children\": [\n" +
 	"                {\"role\": \"引导词\", \"en\": \"which\", \"zh\": \"（关系代词）\"},\n" +
 	"                {\"role\": \"谓语\", \"en\": \"were first proposed\", \"zh\": \"最初被提出\"},\n" +
 	"                {\"role\": \"目的状语\", \"en\": \"for translation\", \"zh\": \"为翻译\"}\n" +
-	"              ]\n            },\n" +
+	"              ]\n" +
+	"            },\n" +
 	"            {\"role\": \"谓语\", \"en\": \"have become\", \"zh\": \"已成为\"},\n" +
-	"            {\"role\": \"表语\", \"en\": \"essential\", \"zh\": \"关键的\"}\n" +
-	"          ]\n        },\n" +
-	"        {\"role\": \"标点\", \"en\": \".\", \"zh\": \"。\"}\n      ]\n    },\n" +
-	"    \"tip\": \"that 引导宾语从句作 shows 的宾语；从句内 which 引导非限制性定语从句修饰 attention mechanisms。\"\n  },\n  {\n" +
+	"            {\"role\": \"表语\", \"en\": \"essential\", \"zh\": \"关键的\"},\n" +
+	"            {\"role\": \"状语\", \"en\": \"for most NLP tasks\", \"zh\": \"对于大多数 NLP 任务\"}\n" +
+	"          ]\n" +
+	"        },\n" +
+	"        {\"role\": \"标点\", \"en\": \".\", \"zh\": \"。\"}\n" +
+	"      ]\n" +
+	"    },\n" +
+	"    \"tip\": \"that 引导宾语从句作 shows 的宾语；从句内 which 引导非限制性定语从句修饰 attention mechanisms。\"\n" +
+	"  },\n" +
+	"  {\n" +
+	"    \"en\": \"Why doesn't the cache work on Windows?\",\n" +
+	"    \"structure\": \"特殊疑问句（疑问词 + 助动词 + 主语 + 动词原形）\",\n" +
+	"    \"tense\": \"一般现在时\",\n" +
+	"    \"analysis\": {\n" +
+	"      \"chunks\": [\n" +
+	"        {\"role\": \"原因状语（疑问词）\", \"en\": \"Why\", \"zh\": \"为什么\"},\n" +
+	"        {\"role\": \"谓语（助动词否定）\", \"en\": \"doesn't\", \"zh\": \"不\"},\n" +
+	"        {\"role\": \"主语\", \"en\": \"the cache\", \"zh\": \"缓存\"},\n" +
+	"        {\"role\": \"谓语\", \"en\": \"work\", \"zh\": \"起作用\"},\n" +
+	"        {\"role\": \"地点状语\", \"en\": \"on Windows\", \"zh\": \"在 Windows 上\"},\n" +
+	"        {\"role\": \"标点\", \"en\": \"?\", \"zh\": \"？\"}\n" +
+	"      ]\n" +
+	"    },\n" +
+	"    \"tip\": \"疑问句把助动词 doesn't 提到主语前，does 承担时态和人称，work 用原形；doesn't…work 合起来才是谓语。\"\n" +
+	"  },\n" +
+	"  {\n" +
 	"    \"en\": \"Let's discuss it tomorrow.\",\n" +
 	"    \"structure\": \"祈使句（Let's 表建议：let + 宾语 + 宾语补足语）\",\n" +
 	"    \"tense\": \"无（祈使句）\",\n" +
-	"    \"analysis\": {\n      \"chunks\": [\n" +
+	"    \"analysis\": {\n" +
+	"      \"chunks\": [\n" +
 	"        {\"role\": \"谓语\", \"en\": \"Let\", \"zh\": \"让\"},\n" +
 	"        {\"role\": \"宾语\", \"en\": \"'s\", \"zh\": \"我们（us 的缩写）\"},\n" +
-	"        {\n          \"role\": \"宾语补足语\",\n          \"children\": [\n" +
+	"        {\n" +
+	"          \"role\": \"宾语补足语\",\n" +
+	"          \"children\": [\n" +
 	"            {\"role\": \"动词原形\", \"en\": \"discuss\", \"zh\": \"讨论\"},\n" +
 	"            {\"role\": \"宾语\", \"en\": \"it\", \"zh\": \"它（这件事）\"},\n" +
 	"            {\"role\": \"时间状语\", \"en\": \"tomorrow\", \"zh\": \"明天\"}\n" +
-	"          ]\n        },\n" +
-	"        {\"role\": \"标点\", \"en\": \".\", \"zh\": \"。\"}\n      ]\n    },\n" +
-	"    \"tip\": \"Let's = Let us，省略了主语 you；Let 是谓语，'s（us）是宾语，不带 to 的不定式 discuss it tomorrow 作宾语补足语。祈使句没有时态，tomorrow 只说明建议的时间。\"\n  }\n]\n```\n\n" +
-	"## 规则\n" +
+	"          ]\n" +
+	"        },\n" +
+	"        {\"role\": \"标点\", \"en\": \".\", \"zh\": \"。\"}\n" +
+	"      ]\n" +
+	"    },\n" +
+	"    \"tip\": \"Let's = Let us，省略了主语 you；Let 是谓语，'s（us）是宾语，不带 to 的不定式 discuss it tomorrow 作宾语补足语。祈使句没有时态，tomorrow 只说明建议的时间。\"\n" +
+	"  },\n" +
+	"  {\n" +
+	"    \"en\": \"Getting started\",\n" +
+	"    \"structure\": \"标题（动名词短语，非完整句）\",\n" +
+	"    \"tense\": \"无（非完整句）\",\n" +
+	"    \"analysis\": {\n" +
+	"      \"chunks\": [\n" +
+	"        {\"role\": \"标题\", \"en\": \"Getting started\", \"zh\": \"入门\"}\n" +
+	"      ]\n" +
+	"    },\n" +
+	"    \"tip\": \"这是一个标题，没有谓语，按非完整句分析。\"\n" +
+	"  }\n" +
+	"]\n" +
+	"```\n" +
+	"\n## 规则\n" +
 	"1. 输入有几句就输出几个对象，顺序一致，不合并不拆分。`en` 照抄原文句子。不要输出 `zh` 字段（译文已有）。\n" +
 	"2. 意群的 `zh` 是该片段的中文释义，尽量与给出的译文用词一致。\n" +
-	"3. `analysis` 只含 `chunks` 数组。叶子节点含 `role`、`en`、`zh`；分支节点**只含 `role` 和 `children`，不输出 `en`/`zh`**。所有叶子 en 拼接须覆盖完整原文。\n" +
-	"4. `structure`(句型概述)、`tense`(时态语态)、`tip`(语法提示) 与 `en` 同级。没有时态的句子（如祈使句）`tense` 写「无（祈使句）」，不要硬套时态。\n" +
-	"5. **递归拆分**：含内部结构的 chunk **必须**用 `children` 拆分，包括：从句（宾语/定语/状语/主语/表语/同位语从句等）、并列结构（并列谓语/分句/宾语等）、复杂短语（介词短语含从句、不定式、分词短语等）。children 内仍有结构则继续嵌套。**禁止**将从句或并列分句的成分平铺在顶层 chunks。\n" +
-	"6. 连词（and/but/or/while/because/although 等）单独作 chunk，role\"连词\"；从句引导词（which/that/who/when 等）放在 children 内，role\"引导词\"。\n" +
-	"7. **祈使句与缩写**：\n" +
-	"   - 祈使句（Close the window. / Please check the log. / Don't touch it.）省略了主语 you：不要补出主语 chunk，也不要把动词标成主语；动词原形作「谓语」。`structure` 写「祈使句」，`tense` 写「无（祈使句）」，不要写一般现在时或将来时。\n" +
-	"   - Let 型祈使句（Let's / Let us / Let me / Let them …）：Let 作「谓语」，us/'s/me/them 作「宾语」，后面的动词原形短语（不带 to 的不定式）作「宾语补足语」，用 children 继续拆。\n" +
-	"   - 代词和动词的缩写（Let's、it's、I'm、we'll、they've 等）两部分是不同成分，**必须**拆成两个叶子：en 只在原文上切开、不改写（Let + 's，it + 's，I + 'm），zh 写出完整形式，如 's 写「我们（us 的缩写）」。叶子 en 依次拼接仍等于原文。\n" +
-	"   - 助动词或系动词与 not 的缩写（don't、can't、won't、isn't 等）不拆，归入谓语，如 \"don't touch\" 整体作「谓语」。\n" +
-	"8. 如果某句不是英文或没有可分析的结构，`analysis.chunks` 给一个整体 chunk，`tip` 说明即可。\n" +
-	"9. 只输出 JSON，不要输出任何其他内容，不要用 markdown 代码块包裹。\n"
+	analysisTreeRule +
+	"4. `structure`(句型概述)、`tense`(时态语态)、`tip`(语法提示) 与 `en` 同级。\n" +
+	analysisSplitRules +
+	"7. 如果某句不是英文或没有可分析的结构，`analysis.chunks` 给一个整体 chunk，`tip` 说明即可。\n" +
+	"8. 只输出 JSON，不要输出任何其他内容，不要用 markdown 代码块包裹。\n"
 
 // abbreviations end with a full stop that does not end the sentence.
 var abbreviations = map[string]bool{
@@ -167,13 +220,66 @@ func splitSentences(text string) []string {
 	text = strings.ReplaceAll(text, "\r\n", "\n")
 	var out []string
 	for _, para := range strings.Split(text, "\n\n") {
-		para = strings.Join(strings.Fields(para), " ")
-		if para == "" {
-			continue
+		for _, block := range splitHeadings(para) {
+			block = strings.Join(strings.Fields(block), " ")
+			if block == "" {
+				continue
+			}
+			out = append(out, splitParagraph(block)...)
 		}
-		out = append(out, splitParagraph(para)...)
 	}
 	return out
+}
+
+// splitHeadings cuts a heading off the line under it: a short line with no
+// closing punctuation, at the start of a paragraph or after a finished
+// sentence, followed by a line that starts a sentence. Without this a title
+// such as "The basics" would be read as the start of the sentence below it.
+func splitHeadings(para string) []string {
+	lines := strings.Split(para, "\n")
+	var out []string
+	var cur []string
+	for i, line := range lines {
+		t := strings.TrimSpace(line)
+		prevDone := len(cur) == 0 || lineEndsSentence(cur[len(cur)-1])
+		if t != "" && prevDone && isHeadingLine(t) && i+1 < len(lines) && startsLine(lines[i+1]) {
+			if len(cur) > 0 {
+				out = append(out, strings.Join(cur, " "))
+				cur = nil
+			}
+			out = append(out, t)
+			continue
+		}
+		if t != "" {
+			cur = append(cur, t)
+		}
+	}
+	if len(cur) > 0 {
+		out = append(out, strings.Join(cur, " "))
+	}
+	return out
+}
+
+// isHeadingLine reports whether a line reads as a title: a few words that
+// start with a capital or a digit and end with no sentence punctuation.
+func isHeadingLine(t string) bool {
+	rs := []rune(t)
+	if len(strings.Fields(t)) > 6 || !(unicode.IsUpper(rs[0]) || unicode.IsDigit(rs[0])) {
+		return false
+	}
+	return !strings.ContainsRune(".!?…:;,。！？", rs[len(rs)-1])
+}
+
+// lineEndsSentence reports whether a line ends with a sentence's closing mark.
+func lineEndsSentence(t string) bool {
+	t = strings.TrimRight(strings.TrimSpace(t), "”’\"')]）」")
+	return t != "" && strings.ContainsRune(".!?…:。！？", []rune(t)[len([]rune(t))-1])
+}
+
+// startsLine reports whether a line begins as a sentence or a title does.
+func startsLine(line string) bool {
+	t := strings.TrimSpace(line)
+	return t != "" && startsSentence([]rune(t)[0])
 }
 
 func splitParagraph(p string) []string {
