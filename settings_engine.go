@@ -22,7 +22,11 @@ func (s *setCtx) enginePage() {
 		})
 	})
 	s.reveal("deepl-options", form.Engine == 1, func() {
-		if !a.cfg.AIReady() {
+		switch {
+		case form.DisplayMode == 0:
+			ui.Text(c, "「显示」选的是翻译：只用 DeepL 的译文，不请求 AI 做语法分析。").
+				FontSize(11.5).TextColor(pal.muted).PaddingStart(4)
+		case !a.cfg.AIReady():
 			ui.Text(c, "AI 服务商还没配好，现在只显示 DeepL 的译文；在「AI 服务商」里填好 Key 就会加上语法分析。").
 				FontSize(11.5).TextColor(pal.muted).PaddingStart(4)
 		}

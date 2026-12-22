@@ -121,12 +121,6 @@ func extractPartialString(buf, field string) (*string, bool) {
 	return &value, done
 }
 
-// extractTopLevelString is extractPartialString, named for the mode that reads
-// en and zh after the analysis: both are top-level either way.
-func extractTopLevelString(buf, field string) (*string, bool) {
-	return extractPartialString(buf, field)
-}
-
 // arraySpans finds the array that follows "key": [ and returns the spans of
 // the objects that closed, and the start of the object still being written
 // (or -1).

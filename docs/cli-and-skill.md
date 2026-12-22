@@ -82,7 +82,7 @@
 transreader doctor [--json]
 transreader setup [--bin-dir ~/.local/bin] [--skill auto|none|all]
 
-transreader translate [TEXT...] [-f FILE | -] [--mode read|analyze]
+transreader translate [TEXT...] [-f FILE | -] [--mode analyze|translate]
                       [--engine ai|deepl] [--no-save] [--source cli] [--compact] [--timeout 120]
 transreader word WORD [--no-save] [--youdao-only|--ai-only]
 
@@ -117,7 +117,7 @@ transreader version
 ```bash
 transreader translate "The study shows that attention mechanisms have become essential."
 pbpaste | transreader translate - --compact
-transreader translate -f chapter.md --mode analyze
+transreader translate -f chapter.md --mode translate
 
 transreader word ubiquitous
 transreader history words --since 30d --unique --min-count 2
@@ -192,7 +192,7 @@ transreader doctor
 
 - 默认**写入历史**（`source="cli"`），这样 Agent 的诊断有数据可读；`--no-save` 关闭。
 - `--compact` 去掉 `analysis.chunks`，长文/批量时显著省 token。
-- `--mode` 覆盖配置里的 `display_mode`；提示词仍来自 `prompt.go`。
+- `--mode` 默认 `analyze`：译文加语法分析，不跟随应用「显示」里的选择。`translate` 只翻译，不请求语法分析，`sentences[]` 里没有 `analysis`，`structure`/`tense`/`tip` 为空；DeepL 引擎下也不再调用 AI 服务商。旧值 `read` 等同 `analyze`。`data.mode` 是实际使用的模式。
 - `--engine` 覆盖配置里的 `translate_engine`。`deepl` 时由 DeepL 逐句翻译（`deepl_api_keys` 按顺序使用，额度用完自动换下一个），AI 服务商只做语法分析；`data.engine` 为 `"deepl"`，`data.deepl` 列出每个 Key 的用量（`key` 只含末四位，`used`/`limit`/`remaining`，Pro 不限额时 `unlimited: true`）。AI 服务商没配置时只返回译文并在 `warnings` 里说明；语法分析失败时译文照常返回，原因写进 `warnings`。
 - 输入优先级：位置参数 > `-f` > stdin（`-`）；多段用空格连接。
 - 模型输出非法 JSON 时返回 `bad_model_output`，`message` 带前 200 字原文，便于 Agent 重试。

@@ -49,18 +49,15 @@ func (a *app) sentenceCard(c *ui.Context, pal palette, it *item, part *cardPart,
 	}
 	tree := func() { a.treeBlock(c, pal, s.Analysis.Chunks, path, 0) }
 
+	translateOnly := a.translateOnly()
 	card.Children(func() {
-		if a.displayMode() == "read" {
-			sentence()
-			zh()
-			metaTags(c, pal, s)
-			tree()
-		} else {
-			tree()
-			sentence()
-			zh()
-			metaTags(c, pal, s)
+		sentence()
+		zh()
+		if translateOnly {
+			return
 		}
+		metaTags(c, pal, s)
+		tree()
 		tipBox(c, pal, s.Tip)
 	})
 

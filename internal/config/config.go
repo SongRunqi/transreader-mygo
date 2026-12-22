@@ -51,6 +51,25 @@ const (
 	EngineDeepL = "deepl"
 )
 
+// The display modes: "translate" shows the translation alone and asks for no
+// grammar, "analyze" adds the structure, tense, grammar tree and tip under
+// each sentence.
+const (
+	DisplayTranslate = "translate"
+	DisplayAnalyze   = "analyze"
+)
+
+// NormalizeDisplayMode maps a display mode from any version of the config to
+// one of the two this app has. The old "read" mode (sentence first, grammar
+// under it) is what "analyze" shows now, and the old "analyze" (grammar tree
+// first) is gone, so both become "analyze".
+func NormalizeDisplayMode(mode string) string {
+	if strings.TrimSpace(strings.ToLower(mode)) == DisplayTranslate {
+		return DisplayTranslate
+	}
+	return DisplayAnalyze
+}
+
 var DefaultShortcuts = map[string]string{
 	"capture_translate": ShortcutMods + "+t",
 	"toggle_window":     ShortcutMods + "+w",
@@ -165,7 +184,7 @@ func Load() *Config {
 		APIFormats:        map[string]string{},
 		BaseURLs:          map[string]string{},
 		Engine:            EngineAI,
-		DisplayMode:       "read",
+		DisplayMode:       DisplayAnalyze,
 		RequestTimeout:    120,
 		ProxyType:         "http",
 		ProxyPort:         7890,
@@ -196,6 +215,7 @@ func Load() *Config {
 		cfg.Engine = EngineAI
 	}
 	cfg.DeepLKeys = CleanKeys(cfg.DeepLKeys)
+	cfg.DisplayMode = NormalizeDisplayMode(cfg.DisplayMode)
 	if cfg.AppFilterMode != "exclude" {
 		cfg.AppFilterMode = "include"
 	}
@@ -225,7 +245,7 @@ func (c *Config) Save() error {
 	raw["base_urls"] = c.BaseURLs
 	raw["translate_engine"] = c.Engine
 	raw["deepl_api_keys"] = CleanKeys(c.DeepLKeys)
-	raw["display_mode"] = c.DisplayMode
+	raw["display_mode"] = NormalizeDisplayMode(c.DisplayMode)
 	raw["shortcuts"] = c.Shortcuts
 	raw["monitor_enabled"] = c.MonitorEnabled
 	raw["app_filter_mode"] = c.AppFilterMode
@@ -319,6 +339,12 @@ func DefaultBaseURL(id, format string) string {
 
 // UseDeepL reports whether DeepL translates, the model only analysing.
 func (c *Config) UseDeepL() bool { return c.Engine == EngineDeepL }
+
+// TranslateOnly reports whether the display mode wants the translation
+// alone, with no grammar asked for or shown.
+func (c *Config) TranslateOnly() bool {
+	return NormalizeDisplayMode(c.DisplayMode) == DisplayTranslate
+}
 
 // AIReady reports whether a model can be asked: it has a key, and an
 // address to send it to.

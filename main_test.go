@@ -12,7 +12,7 @@ import (
 // newTestApp is an app with the state the views need, without a window.
 func newTestApp() *app {
 	a := newApp(config.Load())
-	a.cfg.DisplayMode = "read"
+	a.cfg.DisplayMode = config.DisplayAnalyze
 	return a
 }
 

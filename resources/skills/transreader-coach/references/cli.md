@@ -18,7 +18,7 @@
 ## translate
 
 ```bash
-transreader translate "text" [--mode read|analyze] [--compact] [--no-save] [--timeout 120]
+transreader translate "text" [--mode analyze|translate] [--compact] [--no-save] [--timeout 120]
 pbpaste | transreader translate -
 transreader translate -f chapter.md
 ```
@@ -26,6 +26,8 @@ transreader translate -f chapter.md
 `data`：`id`（写入历史后的行号）、`at`、`source`、`provider`、`model`、`elapsedMs`、`characters`、`sentences[]`。
 
 `sentences[]` 字段：`en`、`zh`、`structure`、`tense`、`tip`、`analysis.chunks[]`（`--compact` 时省略）、`explanations[]`。
+
+`--mode` 默认 `analyze`（带语法分析）；`translate` 只翻译，没有 `analysis`，`structure`/`tense`/`tip` 为空。需要语法数据时不要传 `translate`。
 
 默认写入历史，`--no-save` 关闭。写库失败只给 `warnings`，翻译结果仍返回。
 
