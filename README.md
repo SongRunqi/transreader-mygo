@@ -184,7 +184,11 @@ git push origin v0.1.0
 3. 在 macOS runner 上导入 Developer ID 证书和公证凭据，构建 `darwin/universal` 应用，
    签名、公证，并把票据装订到 app 和 DMG；
 4. 生成签名的更新包、delta 更新和 `update-darwin-universal.json`，上传到该 release；
-5. 发布 release（tag 带 `-` 时作为 prerelease），已安装的应用随后就能自动更新。
+5. macOS 完成后，在 Windows runner 上构建 `windows/amd64` 应用和 NSIS 安装包
+   `transreader-setup-<version>-amd64.exe`，连同 `install.ps1`、签名的更新包和
+   `update-windows-amd64.json` 上传到同一个 release（安装包暂未做 Authenticode
+   签名，打开时 Windows 会弹 SmartScreen 提示，见 [docs/code-signing-policy.md](docs/code-signing-policy.md)）；
+6. 发布 release（tag 带 `-` 时作为 prerelease），已安装的应用随后就能自动更新。
 
 需要在仓库的 Settings → Secrets and variables → Actions 里配置：
 
@@ -231,7 +235,7 @@ gh secret set MYGO_UPDATER_PRIVATE_KEY < ~/Library/Application\ Support/mygo/upd
 | `modules/desktop/` | 原生模块：`desktop.go` 是接口；`swift/` 是 macOS 实现（辅助功能、模拟按键、Vision OCR、截屏）；`rust/src/win/` 是 Windows 实现（UI Automation、SendInput、剪贴板、框选截图、Windows OCR） |
 | `platform_other.go` / `platform_windows.go` | 两个平台在 Go 这边的差别：默认快捷键与写法、权限设置、只属于 macOS 的菜单项、顶栏留白 |
 | `audio_*.go` / `console_*.go` | 按平台播放发音；Windows 上命令行工具接上终端输出 |
-| `.github/workflows/release.yml` | tag 触发的签名、公证、打包与自动更新发布 |
+| `.github/workflows/release.yml` | tag 触发的 macOS 签名、公证、打包，Windows 安装包构建，以及自动更新发布 |
 | `.github/workflows/windows.yml` | PR 与 main 上的 Windows 构建检查 |
 | `CHANGELOG.md` | 版本更新说明，发布时写入更新清单 |
 

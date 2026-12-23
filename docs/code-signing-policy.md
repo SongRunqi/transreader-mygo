@@ -7,6 +7,30 @@ the public GitHub Actions workflow in this repository, from the commit a
 release tag points at, are submitted for signing. No binary is uploaded or
 signed by hand.
 
+## Current state
+
+SignPath has not approved the project yet, so Windows releases currently ship
+**unsigned**. On every release tag, the `windows` job of
+`.github/workflows/release.yml` runs:
+
+```sh
+go tool mygo build -platform windows/amd64 -upload
+```
+
+on a `windows-latest` runner after the macOS build. It uploads the installer
+`transreader-setup-<version>-amd64.exe`, `install.ps1`, the signed update
+archive and `update-windows-amd64.json` to the same draft release, and merges
+its lines into the release's `SHA256SUMS`. Windows shows a SmartScreen warning
+when the unsigned installer is opened.
+
+When signing is added, it has to happen inside that build, before the files
+are uploaded: the update archive, `SHA256SUMS` and `install.ps1`, which checks
+the installer against `SHA256SUMS`, are all written from the files as built.
+Replacing the installer with a signed copy afterwards would leave
+`SHA256SUMS` wrong. MyGo can sign during the build through
+`windows.signCommand` in `mygo.json`, which runs a command for each file to
+sign. The process below describes the signed release as planned.
+
 ## Team roles
 
 The project currently has one maintainer.
