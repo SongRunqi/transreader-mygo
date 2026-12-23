@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -454,5 +455,44 @@ func TestReadSelectionCamelCaseInASentence(t *testing.T) {
 	web := fakeTarget{text: desktop.Text{Value: "We use GitHub Actions.", Role: "AXWebArea"}}
 	if got := m.readSelection(desktop.App{PID: 1}, web); got != "We use GitHub Actions." {
 		t.Errorf("selection = %q", got)
+	}
+}
+
+// countingDesktop records how many copies run at the same time.
+type countingDesktop struct {
+	fakeDesktop
+	now, most atomic.Int32
+}
+
+func (c *countingDesktop) CopySelection(int) (string, error) {
+	n := c.now.Add(1)
+	for {
+		m := c.most.Load()
+		if n <= m || c.most.CompareAndSwap(m, n) {
+			break
+		}
+	}
+	time.Sleep(5 * time.Millisecond)
+	c.now.Add(-1)
+	return "copied", nil
+}
+
+// TestCopiesNeverOverlap checks that selections read at the same moment
+// copy one after another: Cmd+C and the clipboard's restore running on two
+// threads at once crashed the app.
+func TestCopiesNeverOverlap(t *testing.T) {
+	sys := &countingDesktop{}
+	m := &monitor{desktop: sys}
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			m.copySelection(1)
+		}()
+	}
+	wg.Wait()
+	if got := sys.most.Load(); got != 1 {
+		t.Errorf("%d copies ran at once, want 1", got)
 	}
 }

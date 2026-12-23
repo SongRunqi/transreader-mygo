@@ -33,9 +33,13 @@ type monitor struct {
 	running  bool
 	watching bool // the pointer watch has started; it runs for the app's life
 	mu       sync.Mutex
-	wasDown  bool
-	downAt   time.Time
-	lastUp   time.Time
+	// reading lets one selection be read at a time: each gesture's read
+	// runs on its own goroutine, and two reads at once would press Cmd+C
+	// over each other.
+	reading sync.Mutex
+	wasDown bool
+	downAt  time.Time
+	lastUp  time.Time
 	// seq counts selection gestures: a read waits a moment for the
 	// selection to settle, and only the newest gesture's read goes on.
 	seq          uint64
@@ -174,6 +178,10 @@ func (m *monitor) tick(now time.Time) {
 	if g, ok := m.watchMouse(down, now, running); ok {
 		go func() {
 			time.Sleep(selectionSettle)
+			m.reading.Lock()
+			defer m.reading.Unlock()
+			// A newer gesture may have come while an older read held the
+			// lock: only the newest is read.
 			if m.latest(g.seq) {
 				m.handle(g)
 			}
@@ -412,6 +420,8 @@ func sameLetters(a, b string) bool {
 // clipboard held before, so reading a selection never costs the reader what
 // they had copied.
 func (m *monitor) copySelection(pid int) string {
+	clipboardMu.Lock()
+	defer clipboardMu.Unlock()
 	if m.app != nil {
 		defer m.app.keepClipboard()()
 	}
