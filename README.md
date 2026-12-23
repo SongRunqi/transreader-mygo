@@ -14,7 +14,7 @@ open build/darwin-arm64/TransReader.app
 
 go test ./...               # 单元测试与视图测试
 TR_LIVE=1 go test -run 'TestLive' -v ./          # 真实调用一次 API / 有道
-TR_GRAMMAR_LIVE=1 go test -run TestGrammarCasesLive -v ./  # 用配置里的模型跑 testdata/grammar_cases.json 的语法测试句；TR_GRAMMAR_CASE=关键词 只跑一句
+TR_GRAMMAR_LIVE=1 go test -run TestGrammarCasesLive -v ./  # 用配置里的模型跑 testdata/grammar_cases.json 的语法测试句；TR_GRAMMAR_CASE=关键词 只跑一句，TR_GRAMMAR_ENGINE=ai 或 deepl 临时换引擎
 TR_DESKTOP=1 go test -run TestDesktop -v ./      # 驱动 TextEdit 验证写入
 go tool mygo native check ./modules/desktop      # 检查 Swift 模块
 ```

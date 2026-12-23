@@ -149,7 +149,8 @@ func strconvQuote(s string) string { b, _ := json.Marshal(s); return string(b) }
 //
 //	TR_GRAMMAR_LIVE=1 go test -run TestGrammarCasesLive -v .
 //
-// TR_GRAMMAR_CASE runs only the cases whose text contains it, and
+// TR_GRAMMAR_CASE runs only the cases whose text contains it,
+// TR_GRAMMAR_ENGINE=ai or deepl overrides the engine in the config, and
 // TR_CONFIG_DIR picks another config, as it does for the app.
 func TestGrammarCasesLive(t *testing.T) {
 	if os.Getenv("TR_GRAMMAR_LIVE") == "" {
@@ -158,6 +159,15 @@ func TestGrammarCasesLive(t *testing.T) {
 	cfg := config.Load()
 	cfg.DisplayMode = config.DisplayAnalyze
 	cfg.SystemPrompt = nil
+	switch e := os.Getenv("TR_GRAMMAR_ENGINE"); e {
+	case config.EngineAI, config.EngineDeepL:
+		cfg.Engine = e
+	case "":
+	default:
+		t.Fatalf("TR_GRAMMAR_ENGINE is ai or deepl, not %q", e)
+	}
+	roles := promptRoles()
+	unsure := 0
 	if !cfg.AIReady() {
 		t.Fatal("no model configured: set a provider and key in the app's settings first")
 	}
@@ -205,6 +215,13 @@ func TestGrammarCasesLive(t *testing.T) {
 			}
 			bad = append(bad, checkGrammar(s, e)...)
 		}
+		for _, s := range got {
+			bad = append(bad, unlistedRoles(s.Analysis.Chunks, roles)...)
+			if s.Uncertain != "" {
+				unsure++
+				t.Logf("  拿不准 %q：%s", s.EN, s.Uncertain)
+			}
+		}
 		if len(bad) > 0 {
 			failed++
 			out, _ := json.MarshalIndent(got, "", "  ")
@@ -213,7 +230,7 @@ func TestGrammarCasesLive(t *testing.T) {
 			t.Logf("✓ %q", c.Text)
 		}
 	}
-	t.Logf("%d of %d cases missed a check", failed, ran)
+	t.Logf("%d of %d cases missed a check; %d sentences marked uncertain", failed, ran, unsure)
 }
 
 // TestCheckGrammarCatchesTheReportedMistake runs the checks on the analysis
@@ -236,4 +253,17 @@ func TestCheckGrammarCatchesTheReportedMistake(t *testing.T) {
 			}
 		}
 	}
+}
+
+// unlistedRoles reports role names the analysis used that the prompt does
+// not list.
+func unlistedRoles(chunks []Chunk, roles map[string]bool) []string {
+	var bad []string
+	for _, ch := range chunks {
+		if !roles[ch.Role] {
+			bad = append(bad, "成分名「"+ch.Role+"」不在列表里")
+		}
+		bad = append(bad, unlistedRoles(ch.Children, roles)...)
+	}
+	return bad
 }

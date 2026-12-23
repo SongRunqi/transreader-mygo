@@ -58,7 +58,7 @@ func (a *app) sentenceCard(c *ui.Context, pal palette, it *item, part *cardPart,
 		}
 		metaTags(c, pal, s)
 		tree()
-		tipBox(c, pal, s.Tip)
+		tipBox(c, pal, tipWithDoubt(s))
 	})
 
 	// A question about a phrase picked while the sentence still streams
@@ -222,9 +222,10 @@ func sentenceZH(c *ui.Context, pal palette, zh string) {
 	ui.Text(c, zh).FontSize(14).LineHeight(1.75).TextColor(pal.muted)
 }
 
-// metaTags draws the structure and tense pills under the sentence.
+// metaTags draws the structure and tense pills under the sentence, and a
+// 可能不准 pill when the model said it is unsure of its analysis.
 func metaTags(c *ui.Context, pal palette, s *Sentence) {
-	if s.Structure == "" && s.Tense == "" {
+	if s.Structure == "" && s.Tense == "" && s.Uncertain == "" {
 		return
 	}
 	ui.Row(c).Wrap().Gap(6).Margin(8, 0, 14, 0).Children(func() {
@@ -236,7 +237,30 @@ func metaTags(c *ui.Context, pal palette, s *Sentence) {
 			ui.Text(c, s.Tense).FontSize(11).TextColor(pal.tense).
 				Padding(2, 10).Radius(4).Background(pal.secondaryBtn)
 		}
+		doubtPill(c, pal, s, 10)
 	})
+}
+
+// doubtPill is the 可能不准 mark of a sentence the model was unsure of.
+func doubtPill(c *ui.Context, pal palette, s *Sentence, padX float32) {
+	if strings.TrimSpace(s.Uncertain) == "" {
+		return
+	}
+	ui.Text(c, "可能不准").FontSize(11).TextColor(pal.orange).
+		Padding(2, padX).Radius(4).Background(pal.orange.Alpha(0.12))
+}
+
+// tipWithDoubt is the tip with what the model was unsure of after it, so the
+// reader sees why the sentence is marked.
+func tipWithDoubt(s *Sentence) string {
+	doubt := strings.TrimSpace(s.Uncertain)
+	if doubt == "" {
+		return s.Tip
+	}
+	if strings.TrimSpace(s.Tip) == "" {
+		return "拿不准：" + doubt
+	}
+	return s.Tip + "\n拿不准：" + doubt
 }
 
 // tipBox is the grammar tip, edged in the predicate's green as the page had it.

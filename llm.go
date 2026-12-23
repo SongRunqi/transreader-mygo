@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -78,6 +79,43 @@ type chatRequest struct {
 	// stream that never started. DeepSeek takes it; other providers are left
 	// alone, as an unknown field may be rejected.
 	Thinking *thinking `json:"thinking,omitempty"`
+	// ResponseFormat asks for a JSON object, which the provider then
+	// guarantees, for the calls that want the translation JSON.
+	ResponseFormat *responseFormat `json:"response_format,omitempty"`
+}
+
+type responseFormat struct {
+	Type string `json:"type"`
+}
+
+type jsonOutputKey struct{}
+
+// withJSONOutput marks a call whose answer is the translation JSON, so a
+// provider that can be held to JSON is asked to.
+func withJSONOutput(ctx context.Context) context.Context {
+	return context.WithValue(ctx, jsonOutputKey{}, true)
+}
+
+// jsonObjectProviders are the built-in providers whose OpenAI-format API
+// takes response_format {"type": "json_object"}. Others, the Anthropic
+// format and a custom provider rely on the prompt alone.
+var jsonObjectProviders = map[string]bool{"deepseek": true, "kimi": true, "glm": true}
+
+// jsonObjectRefused remembers the endpoints that answered response_format
+// with an error, so later calls there go without it.
+var jsonObjectRefused sync.Map
+
+// wantsJSONObject reports whether this call asks the provider for a JSON
+// object.
+func wantsJSONObject(ctx context.Context, cfg *config.Config) bool {
+	if on, _ := ctx.Value(jsonOutputKey{}).(bool); !on {
+		return false
+	}
+	if !jsonObjectProviders[cfg.ProviderName()] {
+		return false
+	}
+	_, refused := jsonObjectRefused.Load(openAIEndpoint(cfg.BaseURL()))
+	return !refused
 }
 
 type thinking struct {
@@ -189,6 +227,26 @@ func openAIEndpoint(base string) string {
 
 // streamOpenAI is one request to an OpenAI-compatible chat completions API.
 func (c *chatClient) streamOpenAI(ctx context.Context, cfg *config.Config, system, user string, onDelta func(string)) error {
+	jsonObject := wantsJSONObject(ctx, cfg)
+	err := c.streamOpenAIWith(ctx, cfg, system, user, jsonObject, onDelta)
+	var rejected *formatRejectedError
+	if jsonObject && errors.As(err, &rejected) {
+		// This endpoint does not take response_format after all: ask
+		// again without it, and do not ask there again.
+		jsonObjectRefused.Store(openAIEndpoint(cfg.BaseURL()), true)
+		return c.streamOpenAIWith(ctx, cfg, system, user, false, onDelta)
+	}
+	return err
+}
+
+// formatRejectedError is a 400 answer to a request that asked for a JSON
+// object.
+type formatRejectedError struct{ err error }
+
+func (e *formatRejectedError) Error() string { return e.err.Error() }
+func (e *formatRejectedError) Unwrap() error { return e.err }
+
+func (c *chatClient) streamOpenAIWith(ctx context.Context, cfg *config.Config, system, user string, jsonObject bool, onDelta func(string)) error {
 	req0 := chatRequest{
 		Model: cfg.Model(),
 		Messages: []chatMessage{
@@ -200,6 +258,9 @@ func (c *chatClient) streamOpenAI(ctx context.Context, cfg *config.Config, syste
 	}
 	if cfg.ThinkingDisabled() && strings.HasPrefix(strings.ToLower(cfg.BaseURL()), "https://api.deepseek.com") {
 		req0.Thinking = &thinking{Type: "disabled"}
+	}
+	if jsonObject {
+		req0.ResponseFormat = &responseFormat{Type: "json_object"}
 	}
 	body, err := json.Marshal(req0)
 	if err != nil {
@@ -220,7 +281,11 @@ func (c *chatClient) streamOpenAI(ctx context.Context, cfg *config.Config, syste
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-		return fmt.Errorf("%s 返回 %d：%s", cfg.ProviderInfo().Name, resp.StatusCode, apiErrorMessage(body))
+		err := fmt.Errorf("%s 返回 %d：%s", cfg.ProviderInfo().Name, resp.StatusCode, apiErrorMessage(body))
+		if jsonObject && resp.StatusCode == http.StatusBadRequest {
+			return &formatRejectedError{err: err}
+		}
+		return err
 	}
 
 	reader := bufio.NewReaderSize(resp.Body, 64*1024)
