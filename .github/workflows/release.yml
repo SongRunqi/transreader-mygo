@@ -1,6 +1,7 @@
 name: Release
 
-# Push a tag such as v0.1.0 to build, sign, notarize and publish the app.
+# Push a tag such as v0.1.0 to build, sign, notarize and publish the app for
+# macOS, and to build and publish the Windows installer (unsigned for now).
 # The tag must match "version" in mygo.json, and CHANGELOG.md must have a
 # section for that version: it becomes the release notes the update window
 # shows.
@@ -104,8 +105,52 @@ jobs:
           MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
         run: go tool mygo build -platform darwin/universal -upload
 
-  publish:
+  # The Windows app, its NSIS installer and its signed update, uploaded to the
+  # same draft release. It runs after the macOS build because both uploads
+  # merge their lines into the release's SHA256SUMS: run side by side, the
+  # last one would drop the other's. Each platform has its own update
+  # manifest (update-windows-amd64.json, update-darwin-universal.json), so
+  # neither replaces the other's.
+  #
+  # Authenticode signing is not wired in yet: the installer ships unsigned,
+  # and Windows shows a SmartScreen warning when it is opened. Once SignPath
+  # approves the project, sign the files here, before they are uploaded (see
+  # docs/code-signing-policy.md).
+  windows:
     needs: build
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Build and upload
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
+        run: go tool mygo build -platform windows/amd64 -upload
+
+      # mygo build skips the installer, with a warning, when it cannot get
+      # NSIS; the release must not go out without it.
+      - name: Check the installer and the update
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="$(sed -n 's/^ *"version": *"\([^"]*\)".*/\1/p' mygo.json | head -1)"
+          ls -la build/windows-amd64
+          test -f "build/windows-amd64/transreader-setup-$version-amd64.exe"
+          test -f build/windows-amd64/update-windows-amd64.json
+          assets="$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')"
+          echo "$assets"
+          for name in "transreader-setup-$version-amd64.exe" update-windows-amd64.json update-darwin-universal.json; do
+            grep -qx "$name" <<< "$assets" || { echo "::error::The release has no $name"; exit 1; }
+          done
+
+  publish:
+    needs: [build, windows]
     runs-on: ubuntu-latest
     steps:
       # A tag with a suffix, such as v0.2.0-beta.1, is a prerelease: only
