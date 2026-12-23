@@ -62,7 +62,11 @@ jobs:
 
   build:
     needs: draft
-    runs-on: macos-latest
+    # macos-15 rather than macos-latest: on 2026-12-23 no macos-latest
+    # (macOS 26 arm64) runner took the job in four tries of 15 minutes each.
+    # macos-15 has Xcode 16, enough for the Swift package (tools 6.0,
+    # macOS 13 and later).
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
