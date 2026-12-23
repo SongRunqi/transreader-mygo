@@ -215,6 +215,8 @@ func TestSplitSentences(t *testing.T) {
 		"J. K. Rowling wrote it.":                                       {"J. K. Rowling wrote it."},
 		"no punctuation here":                                           {"no punctuation here"},
 		"The basics\nGet done ahead of Claude.":                         {"The basics", "Get done ahead of Claude."},
+		"We use GitHub Actions and an iPhone.":                          {"We use GitHub Actions and an iPhone."},
+		"Call fetchData to load the page.":                              {"Call fetchData to load the page."},
 		"Intro.\nGetting started\nInstall it with npm.":                 {"Intro.", "Getting started", "Install it with npm."},
 		"We trained the model on data from\nWikipedia and books.":       {"We trained the model on data from Wikipedia and books."},
 		"A long line that wraps in the PDF and\nThe Next Line goes on.": {"A long line that wraps in the PDF and The Next Line goes on."},

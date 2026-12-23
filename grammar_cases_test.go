@@ -21,6 +21,13 @@ type grammarCase struct {
 	Sentences int `json:"sentences"`
 	// Expect holds the checks for each item, in order.
 	Expect []grammarExpect `json:"expect"`
+	// DeepL, when set, replaces Sentences and Expect with the DeepL engine:
+	// there the app cuts the sentences before the model sees them, so text
+	// glued together stays one item and only the tip can say so.
+	DeepL *struct {
+		Sentences int             `json:"sentences"`
+		Expect    []grammarExpect `json:"expect"`
+	} `json:"deepl"`
 }
 
 type grammarExpect struct {
@@ -142,6 +149,7 @@ func strconvQuote(s string) string { b, _ := json.Marshal(s); return string(b) }
 //
 //	TR_GRAMMAR_LIVE=1 go test -run TestGrammarCasesLive -v .
 //
+// TR_GRAMMAR_CASE runs only the cases whose text contains it, and
 // TR_CONFIG_DIR picks another config, as it does for the app.
 func TestGrammarCasesLive(t *testing.T) {
 	if os.Getenv("TR_GRAMMAR_LIVE") == "" {
@@ -159,7 +167,13 @@ func TestGrammarCasesLive(t *testing.T) {
 	}
 	t.Logf("provider %s, model %s, engine %s", cfg.ProviderName(), cfg.Model(), cfg.Engine)
 	failed := 0
+	only := os.Getenv("TR_GRAMMAR_CASE")
+	ran := 0
 	for _, c := range loadGrammarCases(t) {
+		if only != "" && !strings.Contains(c.Text, only) {
+			continue
+		}
+		ran++
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		got := map[int]Sentence{}
 		err := translate(ctx, cfg, client, c.Text, func(u StreamUpdate) {
@@ -172,6 +186,9 @@ func TestGrammarCasesLive(t *testing.T) {
 			t.Errorf("%q: %v", c.Text, err)
 			failed++
 			continue
+		}
+		if cfg.UseDeepL() && c.DeepL != nil {
+			c.Sentences, c.Expect = c.DeepL.Sentences, c.DeepL.Expect
 		}
 		want := c.Sentences
 		if want == 0 {
@@ -196,7 +213,7 @@ func TestGrammarCasesLive(t *testing.T) {
 			t.Logf("✓ %q", c.Text)
 		}
 	}
-	t.Logf("%d of %d cases missed a check", failed, len(loadGrammarCases(t)))
+	t.Logf("%d of %d cases missed a check", failed, ran)
 }
 
 // TestCheckGrammarCatchesTheReportedMistake runs the checks on the analysis

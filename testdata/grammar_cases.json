@@ -24,7 +24,8 @@
   {"text": "We'll ship the fix once the review is done.", "expect": [{"roles": {"We": "主语"}, "tense_has": "将来"}]},
   {"text": "Thanks for the quick reply.", "expect": [{"tense_has": "无"}]},
   {"text": "The basics", "expect": [{"tense_has": "无"}]},
-  {"text": "The basicsGet done ahead of Claude.", "sentences": 2, "expect": [{"tense_has": "无"}, {"zh_has": "Claude"}]},
+  {"text": "The basicsGet done ahead of Claude.", "sentences": 2, "expect": [{"tense_has": "无"}, {"zh_has": "Claude"}],
+   "deepl": {"sentences": 1, "expect": [{"any_has": "连在", "zh_has": "Claude"}]}},
   {"text": "Getting started\nInstall Claude Code with npm.", "sentences": 2, "expect": [{"tense_has": "无"}, {"tense_has": "无", "zh_has": "Claude Code"}]},
   {"text": "GitHub Actions runs the tests on every push.", "expect": [{"zh_has": "GitHub", "roles": {"GitHub Actions": "主语"}}]}
 ]
