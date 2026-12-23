@@ -77,7 +77,7 @@ func translateDeepL(ctx context.Context, c *config.Config, client *chatClient, t
 			onUpdate(u)
 		}
 	}
-	err = client.stream(ctx, c, promptGrammarDeepL, grammarRequest(sources, zh), 0.3, func(piece string) {
+	err = client.stream(withJSONOutput(ctx), c, promptGrammarDeepL, grammarRequest(sources, zh), 0.3, func(piece string) {
 		p.feed(piece, emit)
 	})
 	switch {
@@ -89,50 +89,76 @@ func translateDeepL(ctx context.Context, c *config.Config, client *chatClient, t
 	return &analysisError{err: err}
 }
 
-// grammarRequest lists the sentences with their translations for the model.
+// grammarRequest lists the sentences with their translations for the model,
+// inside the <source> tags the prompt says hold material only.
 func grammarRequest(sources, zh []string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "共 %d 句，按顺序逐句分析：\n\n", len(sources))
 	for i := range sources {
 		fmt.Fprintf(&b, "%d. 原文：%s\n   译文：%s\n\n", i+1, sources[i], zh[i])
 	}
-	return b.String()
+	return sourceBlock(strings.TrimRight(b.String(), "\n"))
 }
 
 // promptGrammarDeepL has the model analyse sentences DeepL already
-// translated: the same tree as the reading prompt, without a translation
-// of its own.
-const promptGrammarDeepL = "你是专业英文阅读教练，帮助中文母语技术学习者看懂英文句子的语法结构。\n\n" +
-	"## 任务\n用户给出已经切好的英文句子和对应的中文译文（来自 DeepL）。**不要重新翻译**，只对每句做语法分析（句型、时态、意群切分、语法提示）。\n\n" +
-	"## 输出格式\nJSON 数组，每句一个对象，字段顺序 `en` → `structure` → `tense` → `analysis` → `tip`：\n```json\n[\n  {\n" +
-	"    \"en\": \"The study shows that attention mechanisms, which were first proposed for translation, have become essential.\",\n" +
-	"    \"structure\": \"主谓宾（宾语从句内嵌非限制性定语从句）\",\n" +
+// translated: the same method and tree as the reading prompt, without a
+// translation of its own.
+const promptGrammarDeepL = "" +
+	"你是英文阅读教练：用户给出已经切好的英文句子和 DeepL 的中文译文，你只分析每句的语法结构，不重新翻译。\n" +
+	"\n" +
+	promptReader + "\n" +
+	promptSourceNote + "\n" +
+	"## 分析方法\n" +
+	"按这句话实际的语法来分析。后面的例子只演示格式和几个难点，不是要套的模板。\n" +
+	"1. **认清每一项**：输入有几句就分析几句，顺序不变，不合并也不拆分。标题、列表项、按钮文字这类没有句末标点的短语按非完整句分析。如果一项明显是两段文字粘在了一起（中间缺了空格或换行），仍然只输出一个对象，在 `tip` 里说明原文是两段文字连在了一起。\n" +
+	analysisMethod + "\n" +
+	analysisRoles +
+	"\n" +
+	"## 输出\n" +
+	"输出一个 JSON 对象 `{\"sentences\": [...]}`，每句一个对象，字段依次是 `en`、`structure`、`tense`、`analysis`、`tip`，拿不准时再加 `uncertain`。按这个顺序写，界面会边收边显示；不要输出 `zh`（译文已经有了），也不要输出 JSON 以外的内容。\n" +
+	"- `en` 照抄原文这一句；`structure` 用几个字概括句型；`tense` 写时态和语态。\n" +
+	"- 意群的 `zh` 是这一块的中文释义，尽量和给出的译文用词一致；产品、公司、人名和代码标识符照写英文。\n" +
+	"- 如果某句不是英文、没有可分析的结构，`chunks` 给一个整体的叶子，在 `tip` 里说明即可。\n" +
+	analysisTreeRules +
+	"\n" +
+	"## 例子\n" +
+	"```json\n" +
+	"{\"sentences\": [\n" +
+	"  {\n" +
+	"    \"en\": \"The study shows that attention mechanisms have become essential.\",\n" +
+	"    \"structure\": \"主谓宾（宾语是从句）\",\n" +
 	"    \"tense\": \"一般现在时 / 现在完成时\",\n" +
-	"    \"analysis\": {\n      \"chunks\": [\n" +
-	"        {\"role\": \"主语\", \"en\": \"The study\", \"zh\": \"该研究\"},\n" +
-	"        {\"role\": \"谓语\", \"en\": \"shows\", \"zh\": \"表明\"},\n" +
-	"        {\n          \"role\": \"宾语从句\",\n          \"children\": [\n" +
-	"            {\"role\": \"引导词\", \"en\": \"that\", \"zh\": \"（引导词）\"},\n" +
-	"            {\"role\": \"主语\", \"en\": \"attention mechanisms\", \"zh\": \"注意力机制\"},\n" +
-	"            {\n              \"role\": \"定语从句\",\n              \"children\": [\n" +
-	"                {\"role\": \"引导词\", \"en\": \"which\", \"zh\": \"（关系代词）\"},\n" +
-	"                {\"role\": \"谓语\", \"en\": \"were first proposed\", \"zh\": \"最初被提出\"},\n" +
-	"                {\"role\": \"目的状语\", \"en\": \"for translation\", \"zh\": \"为翻译\"}\n" +
-	"              ]\n            },\n" +
-	"            {\"role\": \"谓语\", \"en\": \"have become\", \"zh\": \"已成为\"},\n" +
-	"            {\"role\": \"表语\", \"en\": \"essential\", \"zh\": \"关键的\"}\n" +
-	"          ]\n        },\n" +
-	"        {\"role\": \"标点\", \"en\": \".\", \"zh\": \"。\"}\n      ]\n    },\n" +
-	"    \"tip\": \"that 引导宾语从句作 shows 的宾语；从句内 which 引导非限制性定语从句修饰 attention mechanisms。\"\n  }\n]\n```\n\n" +
-	"## 规则\n" +
-	"1. 输入有几句就输出几个对象，顺序一致，不合并不拆分。`en` 照抄原文句子。不要输出 `zh` 字段（译文已有）。\n" +
-	"2. 意群的 `zh` 是该片段的中文释义，尽量与给出的译文用词一致。\n" +
-	"3. `analysis` 只含 `chunks` 数组。叶子节点含 `role`、`en`、`zh`；分支节点**只含 `role` 和 `children`，不输出 `en`/`zh`**。所有叶子 en 拼接须覆盖完整原文。\n" +
-	"4. `structure`(句型概述)、`tense`(时态语态)、`tip`(语法提示) 与 `en` 同级。\n" +
-	"5. **递归拆分**：含内部结构的 chunk **必须**用 `children` 拆分，包括：从句（宾语/定语/状语/主语/表语/同位语从句等）、并列结构（并列谓语/分句/宾语等）、复杂短语（介词短语含从句、不定式、分词短语等）。children 内仍有结构则继续嵌套。**禁止**将从句或并列分句的成分平铺在顶层 chunks。\n" +
-	"6. 连词（and/but/or/while/because/although 等）单独作 chunk，role\"连词\"；从句引导词（which/that/who/when 等）放在 children 内，role\"引导词\"。\n" +
-	"7. 如果某句不是英文或没有可分析的结构，`analysis.chunks` 给一个整体 chunk，`tip` 说明即可。\n" +
-	"8. 只输出 JSON，不要输出任何其他内容，不要用 markdown 代码块包裹。\n"
+	"    \"analysis\": {\"chunks\": [\n" +
+	"      {\"role\": \"主语\", \"en\": \"The study\", \"zh\": \"该研究\"},\n" +
+	"      {\"role\": \"谓语\", \"en\": \"shows\", \"zh\": \"表明\"},\n" +
+	"      {\"role\": \"宾语从句\", \"children\": [\n" +
+	"        {\"role\": \"引导词\", \"en\": \"that\", \"zh\": \"（引导词）\"},\n" +
+	"        {\"role\": \"主语\", \"en\": \"attention mechanisms\", \"zh\": \"注意力机制\"},\n" +
+	"        {\"role\": \"谓语\", \"en\": \"have become\", \"zh\": \"已经变得\"},\n" +
+	"        {\"role\": \"表语\", \"en\": \"essential\", \"zh\": \"不可或缺的\"}\n" +
+	"      ]},\n" +
+	"      {\"role\": \"标点\", \"en\": \".\", \"zh\": \"。\"}\n" +
+	"    ]},\n" +
+	"    \"tip\": \"that 引导的从句整个作 shows 的宾语，从句里又有自己的主语和谓语。\"\n" +
+	"  },\n" +
+	"  {\n" +
+	"    \"en\": \"Let's discuss it tomorrow.\",\n" +
+	"    \"structure\": \"祈使句（let + 宾语 + 宾语补足语）\",\n" +
+	"    \"tense\": \"无（祈使句）\",\n" +
+	"    \"analysis\": {\"chunks\": [\n" +
+	"      {\"role\": \"谓语\", \"en\": \"Let\", \"zh\": \"让\"},\n" +
+	"      {\"role\": \"宾语\", \"en\": \"'s\", \"zh\": \"我们（us 的缩写）\"},\n" +
+	"      {\"role\": \"宾语补足语\", \"children\": [\n" +
+	"        {\"role\": \"非谓语动词\", \"en\": \"discuss\", \"zh\": \"讨论\"},\n" +
+	"        {\"role\": \"宾语\", \"en\": \"it\", \"zh\": \"它\"},\n" +
+	"        {\"role\": \"时间状语\", \"en\": \"tomorrow\", \"zh\": \"明天\"}\n" +
+	"      ]},\n" +
+	"      {\"role\": \"标点\", \"en\": \".\", \"zh\": \"。\"}\n" +
+	"    ]},\n" +
+	"    \"tip\": \"Let's = Let us，省略了主语 you；discuss it tomorrow 是不带 to 的不定式，作 us 的宾语补足语。祈使句没有时态。\"\n" +
+	"  }\n" +
+	"]}\n" +
+	"```\n"
 
 // abbreviations end with a full stop that does not end the sentence.
 var abbreviations = map[string]bool{
@@ -149,13 +175,66 @@ func splitSentences(text string) []string {
 	text = strings.ReplaceAll(text, "\r\n", "\n")
 	var out []string
 	for _, para := range strings.Split(text, "\n\n") {
-		para = strings.Join(strings.Fields(para), " ")
-		if para == "" {
-			continue
+		for _, block := range splitHeadings(para) {
+			block = strings.Join(strings.Fields(block), " ")
+			if block == "" {
+				continue
+			}
+			out = append(out, splitParagraph(block)...)
 		}
-		out = append(out, splitParagraph(para)...)
 	}
 	return out
+}
+
+// splitHeadings cuts a heading off the line under it: a short line with no
+// closing punctuation, at the start of a paragraph or after a finished
+// sentence, followed by a line that starts a sentence. Without this a title
+// such as "The basics" would be read as the start of the sentence below it.
+func splitHeadings(para string) []string {
+	lines := strings.Split(para, "\n")
+	var out []string
+	var cur []string
+	for i, line := range lines {
+		t := strings.TrimSpace(line)
+		prevDone := len(cur) == 0 || lineEndsSentence(cur[len(cur)-1])
+		if t != "" && prevDone && isHeadingLine(t) && i+1 < len(lines) && startsLine(lines[i+1]) {
+			if len(cur) > 0 {
+				out = append(out, strings.Join(cur, " "))
+				cur = nil
+			}
+			out = append(out, t)
+			continue
+		}
+		if t != "" {
+			cur = append(cur, t)
+		}
+	}
+	if len(cur) > 0 {
+		out = append(out, strings.Join(cur, " "))
+	}
+	return out
+}
+
+// isHeadingLine reports whether a line reads as a title: a few words that
+// start with a capital or a digit and end with no sentence punctuation.
+func isHeadingLine(t string) bool {
+	rs := []rune(t)
+	if len(strings.Fields(t)) > 6 || !(unicode.IsUpper(rs[0]) || unicode.IsDigit(rs[0])) {
+		return false
+	}
+	return !strings.ContainsRune(".!?…:;,。！？", rs[len(rs)-1])
+}
+
+// lineEndsSentence reports whether a line ends with a sentence's closing mark.
+func lineEndsSentence(t string) bool {
+	t = strings.TrimRight(strings.TrimSpace(t), "”’\"')]）」")
+	return t != "" && strings.ContainsRune(".!?…:。！？", []rune(t)[len([]rune(t))-1])
+}
+
+// startsLine reports whether a line begins as a sentence or a title does.
+func startsLine(line string) bool {
+	t := strings.TrimSpace(line)
+	return t != "" && startsSentence([]rune(t)[0])
 }
 
 func splitParagraph(p string) []string {

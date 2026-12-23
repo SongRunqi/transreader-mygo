@@ -964,7 +964,7 @@ func (a *app) cardGrammar(c *ui.Context, pal palette, it *item, s *Sentence, ind
 				a.treeFoldTop = false
 			})
 		}
-		cardTip(c, pal, s.Tip)
+		cardTip(c, pal, tipWithDoubt(s))
 	})
 }
 
@@ -1161,7 +1161,7 @@ func cardBodyLimit(room, chrome int) float32 {
 // cardTags is the structure and tense of a sentence, set close to the
 // sentence they describe.
 func cardTags(c *ui.Context, pal palette, s *Sentence) {
-	if s.Structure == "" && s.Tense == "" {
+	if s.Structure == "" && s.Tense == "" && s.Uncertain == "" {
 		return
 	}
 	ui.Row(c).Wrap().Gap(6).Margin(8, 0, 2, 0).Children(func() {
@@ -1173,6 +1173,7 @@ func cardTags(c *ui.Context, pal palette, s *Sentence) {
 			ui.Text(c, s.Tense).FontSize(11).TextColor(pal.tense).
 				Padding(2, 8).Radius(4).Background(pal.secondaryBtn)
 		}
+		doubtPill(c, pal, s, 8)
 	})
 }
 

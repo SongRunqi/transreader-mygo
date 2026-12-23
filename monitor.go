@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/egoist/mygo"
 
@@ -32,9 +33,13 @@ type monitor struct {
 	running  bool
 	watching bool // the pointer watch has started; it runs for the app's life
 	mu       sync.Mutex
-	wasDown  bool
-	downAt   time.Time
-	lastUp   time.Time
+	// reading lets one selection be read at a time: each gesture's read
+	// runs on its own goroutine, and two reads at once would press Cmd+C
+	// over each other.
+	reading sync.Mutex
+	wasDown bool
+	downAt  time.Time
+	lastUp  time.Time
 	// seq counts selection gestures: a read waits a moment for the
 	// selection to settle, and only the newest gesture's read goes on.
 	seq          uint64
@@ -173,6 +178,10 @@ func (m *monitor) tick(now time.Time) {
 	if g, ok := m.watchMouse(down, now, running); ok {
 		go func() {
 			time.Sleep(selectionSettle)
+			m.reading.Lock()
+			defer m.reading.Unlock()
+			// A newer gesture may have come while an older read held the
+			// lock: only the newest is read.
 			if m.latest(g.seq) {
 				m.handle(g)
 			}
@@ -357,16 +366,62 @@ func (m *monitor) readSelection(app desktop.App, target desktop.Target) string {
 	// whole value instead, which while the user types is just the text in the
 	// box: translating that would fire on every keystroke.
 	if err == nil && !text.WholeValue && strings.TrimSpace(text.Value) != "" {
+		// Browsers can report a selection over a heading and the paragraph
+		// under it as one run with nothing between them ("The basicsGet
+		// done…"). Where the text looks glued, the copy keeps the line
+		// break; it is used only when it is the same text otherwise.
+		if looksGlued(text.Value) && !nativeTextRole(text.Role) {
+			if copied := m.copySelection(app.PID); sameLetters(copied, text.Value) {
+				return copied
+			}
+		}
 		return text.Value
 	}
 	// Web views and Electron apps answer at app level only: copy instead.
 	return m.copySelection(app.PID)
 }
 
+// gluedRe finds a lower-case word running into a capitalised one, or a full
+// stop running into the next sentence: what two blocks of a page look like
+// when their text is joined with nothing between them.
+var gluedRe = regexp.MustCompile(`\p{Ll}\p{Lu}\p{Ll}|[.!?:]\p{Lu}\p{Ll}`)
+
+// looksGlued reports whether a selection of more than one word may be two
+// blocks run together. A single word such as JavaScript is left alone.
+func looksGlued(s string) bool {
+	return strings.ContainsAny(strings.TrimSpace(s), " \t\n") && gluedRe.MatchString(s)
+}
+
+// nativeTextRole reports whether the role is a native text control, whose
+// selected text keeps its own line breaks.
+func nativeTextRole(role string) bool {
+	switch role {
+	case "AXTextField", "AXTextArea", "AXComboBox", "AXSearchField":
+		return true
+	}
+	return false
+}
+
+// sameLetters reports whether a and b are the same text apart from spacing
+// and line breaks.
+func sameLetters(a, b string) bool {
+	strip := func(s string) string {
+		return strings.Map(func(r rune) rune {
+			if unicode.IsSpace(r) {
+				return -1
+			}
+			return r
+		}, s)
+	}
+	return strings.TrimSpace(a) != "" && strip(a) == strip(b)
+}
+
 // copySelection copies the app's selection with Cmd+C and puts back what the
 // clipboard held before, so reading a selection never costs the reader what
 // they had copied.
 func (m *monitor) copySelection(pid int) string {
+	clipboardMu.Lock()
+	defer clipboardMu.Unlock()
 	if m.app != nil {
 		defer m.app.keepClipboard()()
 	}

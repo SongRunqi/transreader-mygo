@@ -244,6 +244,10 @@ type deeplTranslateRequest struct {
 	TargetLang           string   `json:"target_lang"`
 	Context              string   `json:"context,omitempty"`
 	ShowBilledCharacters bool     `json:"show_billed_characters"`
+	// TagHandling and IgnoreTags keep the names protectNames wrapped
+	// untranslated.
+	TagHandling string   `json:"tag_handling,omitempty"`
+	IgnoreTags  []string `json:"ignore_tags,omitempty"`
 }
 
 type deeplTranslateResponse struct {
@@ -266,12 +270,25 @@ func (c *chatClient) deeplTranslate(ctx context.Context, keys []string, texts []
 	for _, t := range texts {
 		chars += int64(len([]rune(t)))
 	}
-	body, err := json.Marshal(deeplTranslateRequest{
+	req := deeplTranslateRequest{
 		Text:                 texts,
 		TargetLang:           deeplTarget,
 		Context:              contextText,
 		ShowBilledCharacters: true,
-	})
+	}
+	// Product and people's names stay as written: with any in the text, the
+	// whole request goes as XML with the names in a tag DeepL ignores.
+	protected := make([]string, len(texts))
+	anyName := false
+	for i, t := range texts {
+		var found bool
+		protected[i], found = protectNames(t)
+		anyName = anyName || found
+	}
+	if anyName {
+		req.Text, req.TagHandling, req.IgnoreTags = protected, "xml", []string{keepTag}
+	}
+	body, err := json.Marshal(req)
 	if err != nil {
 		return nil, err
 	}
@@ -283,6 +300,11 @@ func (c *chatClient) deeplTranslate(ctx context.Context, keys []string, texts []
 		if err == nil {
 			if len(out) != len(texts) {
 				return nil, fmt.Errorf("DeepL 返回了 %d 段译文，应为 %d 段", len(out), len(texts))
+			}
+			if anyName {
+				for i := range out {
+					out[i] = unprotectNames(out[i])
+				}
 			}
 			deeplKeys.mu.Lock()
 			st := deeplKeys.state(key)

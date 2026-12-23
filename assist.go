@@ -44,11 +44,13 @@ func (a *app) writingAssist() {
 	if strings.TrimSpace(text) == "" {
 		// Nothing through the accessibility API: copy the selection
 		// instead, and put back what the clipboard held.
+		clipboardMu.Lock()
 		restore := a.keepClipboard()
 		if copied, err := a.desktop.CopySelection(app.PID); err == nil {
 			text = copied
 		}
 		restore()
+		clipboardMu.Unlock()
 	}
 	text = strings.TrimSpace(text)
 	if text == "" {
@@ -93,9 +95,14 @@ func (a *app) writingAssist() {
 		if !pasted {
 			// The paste goes through the clipboard: put back what it held
 			// once the app has taken the text.
+			// The lock is held until the clipboard is back.
+			clipboardMu.Lock()
 			restore := a.keepClipboard()
 			_ = a.desktop.PasteText(app.PID, full)
-			time.AfterFunc(pasteSettle, restore)
+			time.AfterFunc(pasteSettle, func() {
+				restore()
+				clipboardMu.Unlock()
+			})
 			pasted = true
 			printed = full
 		}

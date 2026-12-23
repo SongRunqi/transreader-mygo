@@ -14,6 +14,7 @@ open build/darwin-arm64/TransReader.app
 
 go test ./...               # 单元测试与视图测试
 TR_LIVE=1 go test -run 'TestLive' -v ./          # 真实调用一次 API / 有道
+TR_GRAMMAR_LIVE=1 go test -run TestGrammarCasesLive -v ./  # 用配置里的模型跑 testdata/grammar_cases.json 的语法测试句；TR_GRAMMAR_CASE=关键词 只跑一句，TR_GRAMMAR_ENGINE=ai 或 deepl 临时换引擎
 TR_DESKTOP=1 go test -run TestDesktop -v ./      # 驱动 TextEdit 验证写入
 go tool mygo native check ./modules/desktop      # 检查 Swift 模块
 ```
@@ -221,7 +222,7 @@ gh secret set MYGO_UPDATER_PRIVATE_KEY < ~/Library/Application\ Support/mygo/upd
 | `monitor.go` | 划词监控 |
 | `assist.go` | 写作辅助、截图翻译、剪贴板翻译 |
 | `word.go` / `vocab.go` / `history.go` | 查词、词库、历史与统计 |
-| `llm.go` / `translate.go` / `prompt.go` | 流式调用与 JSON 解析；`prompt.go` 的提示词由 `translator.py` 生成，「翻译」模式的提示词在 `translate.go` |
+| `llm.go` / `translate.go` / `prompt.go` | 流式调用与 JSON 解析；`prompt.go` 的提示词最初由 Python 版的 `translator.py` 生成，现在直接在这里改，「翻译」模式的提示词在 `translate.go` |
 | `config.go` | 读写 `~/.transreader/config.json` |
 | `external.go` / `notify.go` / `actions.go` | 深链与本地 HTTP、通知、PopClip 安装 |
 | `cli*.go` / `learn.go` / `grammar_tags.go` | 命令行、学习记录、语法标签与历史摘要 |

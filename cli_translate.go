@@ -27,6 +27,7 @@ type cliSentence struct {
 	Structure    string        `json:"structure"`
 	Tense        string        `json:"tense"`
 	Tip          string        `json:"tip"`
+	Uncertain    string        `json:"uncertain,omitempty"`
 	Analysis     *cliChunkList `json:"analysis,omitempty"`
 	Explanations []Explanation `json:"explanations,omitempty"`
 }
@@ -34,7 +35,7 @@ type cliSentence struct {
 func sentenceForCLI(s Sentence, compact bool) cliSentence {
 	out := cliSentence{
 		EN: s.EN, ZH: s.ZH, Structure: s.Structure, Tense: s.Tense, Tip: s.Tip,
-		Explanations: s.Explanations,
+		Uncertain: s.Uncertain, Explanations: s.Explanations,
 	}
 	if !compact {
 		out.Analysis = &cliChunkList{Chunks: s.Analysis.Chunks}

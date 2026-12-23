@@ -84,10 +84,12 @@ func (p palette) roleColor(role string) (ui.Color, bool) {
 		{"主语", p.roleS},
 		{"谓语", p.roleV},
 		{"表语", p.roleV},
+		// 宾语补足语 is a complement, not an object: it comes first.
+		{"补足语", p.roleC},
+		{"补语", p.roleC},
 		{"宾语", p.roleO},
 		{"状语", p.roleA},
 		{"定语", p.roleD},
-		{"补语", p.roleC},
 		{"同位语", p.roleAp},
 		{"连词", p.roleCj},
 		{"引导词", p.roleCj},

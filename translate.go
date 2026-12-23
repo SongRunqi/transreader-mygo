@@ -35,6 +35,9 @@ type Sentence struct {
 	Structure string `json:"structure"`
 	Tense     string `json:"tense"`
 	Tip       string `json:"tip"`
+	// Uncertain is what the model said it is unsure of in its analysis,
+	// empty when it is sure. The window marks the sentence 可能不准.
+	Uncertain string `json:"uncertain,omitempty"`
 	Analysis  struct {
 		Chunks []Chunk `json:"chunks"`
 	} `json:"analysis"`
@@ -61,16 +64,16 @@ func systemPromptFor(c *config.Config) string {
 // the parser and the window need nothing of their own.
 const promptTranslate = "你是专业的英译中翻译，帮助中文母语技术学习者阅读英文。\n\n" +
 	"## 任务\n将英文文本**逐句翻译**为中文。只翻译，不做任何语法分析。\n\n" +
-	"## 输出格式\nJSON 数组，每句一个对象，只有 `en` 和 `zh` 两个字段，字段顺序 `en` → `zh`：\n```json\n[\n" +
-	"  {\n    \"en\": \"The study shows that attention mechanisms, which were first proposed for translation, have become essential for most NLP tasks.\",\n" +
-	"    \"zh\": \"该研究表明，注意力机制——最初为翻译提出——已成为大多数 NLP 任务的关键。\"\n  },\n" +
-	"  {\n    \"en\": \"The encoder processes the input, while the decoder generates the output.\",\n" +
-	"    \"zh\": \"编码器处理输入，而解码器生成输出。\"\n  }\n]\n```\n\n" +
+	promptSourceNote + "\n" +
+	"## 输出\n输出一个 JSON 对象 `{\"sentences\": [...]}`，每句一个对象，只有 `en` 和 `zh` 两个字段，先 `en` 后 `zh`；不要输出 JSON 以外的内容。\n" +
+	"```json\n{\"sentences\": [\n" +
+	"  {\"en\": \"The study shows that attention mechanisms have become essential.\", \"zh\": \"该研究表明，注意力机制（attention mechanism）已经变得不可或缺。\"},\n" +
+	"  {\"en\": \"Install Claude Code with npm.\", \"zh\": \"用 npm 安装 Claude Code。\"}\n" +
+	"]}\n```\n\n" +
 	"## 规则\n" +
 	"1. 按原文句子边界逐句翻译，不合并不拆分。`en` 照抄原文句子。\n" +
-	"2. `zh`：自然流畅的中文意译。技术术语保留英文并括号注中文，如 \"attention mechanism（注意力机制）\"。\n" +
-	"3. 不要输出 `structure`、`tense`、`analysis`、`tip` 或任何其他字段。\n" +
-	"4. 只输出 JSON，不要输出任何其他内容，不要用 markdown 代码块包裹。\n"
+	"2. `zh`：自然流畅的中文意译。产品、公司、人名和代码标识符（如 Claude、GitHub、npm）照写英文，不翻译；一般的技术术语译成中文，在括号里附英文，如「注意力机制（attention mechanism）」。\n" +
+	"3. 不要输出 `structure`、`tense`、`analysis`、`tip` 或任何其他字段。\n"
 
 // StreamUpdate is one step of a sentence streaming in. The model writes the
 // JSON a piece at a time, so the window shows the sentence, then its tags, then
@@ -105,9 +108,26 @@ type StreamUpdate struct {
 	HasTip  bool
 }
 
-// translateStream translates text, reporting every step as it arrives.
+// translateStream translates text, reporting every step as it arrives. With
+// the built-in prompts the text goes inside <source> tags, which the prompt
+// says hold material only, and the provider is held to a JSON object where
+// it can be.
 func translateStream(ctx context.Context, c *config.Config, client *chatClient, text string, onUpdate func(StreamUpdate)) error {
-	return translateStreamWith(ctx, c, client, text, systemPromptFor(c), onUpdate)
+	prompt := systemPromptFor(c)
+	if prompt != promptRead && prompt != promptTranslate {
+		return translateStreamWith(ctx, c, client, text, prompt, onUpdate)
+	}
+	p := &streamParser{sources: splitSourceSentences(text)}
+	return client.stream(withJSONOutput(ctx), c, prompt, sourceBlock(text), 0.3, func(piece string) {
+		p.feed(piece, onUpdate)
+	})
+}
+
+// sourceBlock wraps the text to analyse in <source> tags. A closing tag in
+// the text itself is broken up so the text cannot end the block early.
+func sourceBlock(text string) string {
+	text = strings.ReplaceAll(text, "</source>", "</ source>")
+	return "<source>\n" + text + "\n</source>"
 }
 
 // translateStreamWith is translateStream with a prompt of its own, which the
@@ -121,10 +141,14 @@ func translateStreamWith(ctx context.Context, c *config.Config, client *chatClie
 }
 
 // streamParser turns the model's JSON, written a piece at a time, into the
-// updates the window draws.
+// updates the window draws. The sentences come as an array, or inside the
+// object {"sentences": [...]} that a provider held to a JSON object writes.
 type streamParser struct {
 	sources []string
 	buf     string
+	// unwrapped is set once the start of the answer has been read and any
+	// {"sentences": wrapper taken off.
+	unwrapped bool
 
 	idx            int
 	chunksEmitted  int
@@ -141,6 +165,9 @@ type streamParser struct {
 // feed adds a piece of the response and reports what changed.
 func (p *streamParser) feed(piece string, emit func(StreamUpdate)) {
 	p.buf += piece
+	if !p.unwrapped && !p.unwrap() {
+		return
+	}
 
 	// A closed object is a finished sentence: it replaces all of the above.
 	if objects, rest := extractObjects(p.buf); len(objects) > 0 {
@@ -169,6 +196,53 @@ func (p *streamParser) feed(piece string, emit func(StreamUpdate)) {
 	p.streamText(emit)
 	p.partialSentence(emit)
 	p.analysis(emit)
+}
+
+// wrapperKeyRe reads the first key of an object the answer opens with.
+var wrapperKeyRe = regexp.MustCompile(`^\{\s*"((?:[^"\\]|\\.)*)"`)
+
+// unwrap takes a {"sentences": [ opening off the answer, leaving the array,
+// and reports whether the answer's start is known yet. A Markdown fence the
+// model opened with goes too.
+func (p *streamParser) unwrap() bool {
+	t := strings.TrimLeft(p.buf, " \t\r\n")
+	if len(t) < 3 && strings.HasPrefix("```", t) {
+		return false // perhaps the start of a fence
+	}
+	if strings.HasPrefix(t, "```") {
+		nl := strings.IndexByte(t, '\n')
+		if nl < 0 {
+			return false
+		}
+		t = strings.TrimLeft(t[nl+1:], " \t\r\n")
+	}
+	if t == "" {
+		return false
+	}
+	if t[0] != '{' {
+		p.unwrapped = true
+		return true
+	}
+	m := wrapperKeyRe.FindStringSubmatch(t)
+	if m == nil {
+		if len(t) > 64 {
+			p.unwrapped = true
+			return true
+		}
+		return false
+	}
+	if m[1] != "sentences" {
+		// A sentence object on its own: nothing to take off.
+		p.unwrapped = true
+		return true
+	}
+	i := strings.IndexByte(t, '[')
+	if i < 0 {
+		return false
+	}
+	p.buf = t[i:]
+	p.unwrapped = true
+	return true
 }
 
 // nextSentence forgets what the last sentence streamed.

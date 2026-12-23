@@ -2,6 +2,7 @@ package main
 
 import (
 	"log"
+	"sync"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -60,6 +61,13 @@ func (a *app) answerAtPointer(text, appName, source string) {
 	a.hideFloatBar()
 	a.openResultCard(sel, wordRe.MatchString(text))
 }
+
+// clipboardMu is held by everything that copies a selection or pastes
+// through the clipboard, from saving what it held to putting it back. The
+// monitor and the writing assist run on goroutines of their own, and two of
+// them pressing Cmd+C and restoring the clipboard at once crashed the app in
+// the system's pasteboard code.
+var clipboardMu sync.Mutex
 
 // keepClipboard saves what the clipboard holds and returns what puts it
 // back: the monitor's Cmd+C and the writing assist's paste go through the
