@@ -2,12 +2,15 @@ package main
 
 import (
 	"context"
+	"debug/buildinfo"
 	"encoding/json"
 	"fmt"
+	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"runtime/debug"
 	"strings"
 	"time"
 
@@ -59,9 +62,9 @@ func cmdSetup(c *cliContext, args []string) (any, []string, error) {
 	}
 	var warnings []string
 	if !result.InPath {
-		warnings = append(warnings, fmt.Sprintf("%s 不在 PATH 里；在 shell 配置里加：export PATH=\"%s:$PATH\"", dir, dir))
+		warnings = append(warnings, dir+" 不在 PATH 里；"+pathHint(dir))
 	}
-	if strings.Contains(result.Executable, "go-build") || strings.Contains(result.Executable, os.TempDir()) {
+	if temporaryBuild(result.Executable) {
 		warnings = append(warnings, "当前可执行文件在临时目录里（go run）；用安装后的 .app 运行 setup 才会得到长期入口")
 	}
 	return result, warnings, nil
@@ -98,7 +101,9 @@ func setupTool(opts setupOptions) (setupResult, error) {
 }
 
 // installShim links the current executable into binDir, or copies it on
-// Windows where symlinks need special permission.
+// Windows where symlinks need special permission. A copy goes stale when the
+// app updates, so on Windows an older copy of this app is replaced without
+// --force; any other program of that name still needs it.
 func installShim(binDir, exe string, force bool) (string, error) {
 	dest := filepath.Join(expandHome(binDir), "transreader")
 	if runtime.GOOS == "windows" {
@@ -108,23 +113,22 @@ func installShim(binDir, exe string, force bool) (string, error) {
 		return "", apperr.WithHint("io", "创建目录失败："+err.Error(), "")
 	}
 	if _, err := os.Lstat(dest); err == nil {
-		if sameFile(dest, exe) {
+		if sameProgram(dest, exe) {
 			return dest, nil
 		}
-		if !force {
+		ours := runtime.GOOS == "windows" && ourProgram(dest)
+		if !force && !ours {
 			return "", apperr.WithHint("skill_exists", "已存在同名命令："+dest,
 				"用 --force 替换，或换 --bin-dir")
 		}
-		if err := os.Remove(dest); err != nil {
-			return "", apperr.WithHint("io", "替换命令失败："+err.Error(), "")
+		if runtime.GOOS != "windows" {
+			if err := os.Remove(dest); err != nil {
+				return "", apperr.WithHint("io", "替换命令失败："+err.Error(), "")
+			}
 		}
 	}
 	if runtime.GOOS == "windows" {
-		data, err := os.ReadFile(exe)
-		if err != nil {
-			return "", apperr.WithHint("io", "读可执行文件失败："+err.Error(), "")
-		}
-		if err := os.WriteFile(dest, data, 0o755); err != nil {
+		if err := replaceCopy(exe, dest); err != nil {
 			return "", apperr.WithHint("io", "写命令失败："+err.Error(), "")
 		}
 		return dest, nil
@@ -133,6 +137,99 @@ func installShim(binDir, exe string, force bool) (string, error) {
 		return "", apperr.WithHint("io", "创建链接失败："+err.Error(), "")
 	}
 	return dest, nil
+}
+
+// replaceCopy puts a copy of exe at dest, in place of what is there. It
+// writes beside dest first and swaps the two, so that a dest that is
+// running, as the skill may be running the command, is moved aside rather
+// than written over: Windows lets a running program be renamed, not
+// changed. The old copy is removed once nothing runs it, at the next swap.
+func replaceCopy(exe, dest string) error {
+	data, err := os.ReadFile(exe)
+	if err != nil {
+		return err
+	}
+	tmp := dest + ".new"
+	if err := os.WriteFile(tmp, data, 0o755); err != nil {
+		return err
+	}
+	old := dest + ".old"
+	_ = os.Remove(old)
+	if _, err := os.Lstat(dest); err == nil {
+		if err := os.Rename(dest, old); err != nil {
+			_ = os.Remove(tmp)
+			return err
+		}
+	}
+	if err := os.Rename(tmp, dest); err != nil {
+		_ = os.Rename(old, dest)
+		return err
+	}
+	_ = os.Remove(old) // fails while the old copy still runs: left for next time
+	return nil
+}
+
+// ourProgram reports whether the program at path is a build of this app,
+// by the module its build info names, whatever its version.
+func ourProgram(path string) bool {
+	info, err := buildinfo.ReadFile(path)
+	if err != nil {
+		return false
+	}
+	return info.Main.Path == ownModule()
+}
+
+// ownModule is the module this program was built from.
+func ownModule() string {
+	if info, ok := debug.ReadBuildInfo(); ok && info.Main.Path != "" {
+		return info.Main.Path
+	}
+	return "transreader-go"
+}
+
+// refreshCommandLine brings an installed copy of the command line tool up to
+// this version of the app, on Windows where it is a copy: after an update the
+// copy would still be the old app. Only a copy that is there already and is
+// this app is replaced, in the default place and wherever the PATH finds
+// transreader; nothing is installed that was not. A build from go run is
+// left out, as it is not the installed app.
+func refreshCommandLine() {
+	if runtime.GOOS != "windows" {
+		return
+	}
+	exe, err := os.Executable()
+	if err != nil || temporaryBuild(exe) {
+		return
+	}
+	var paths []string
+	if home, err := os.UserHomeDir(); err == nil {
+		paths = append(paths, filepath.Join(home, ".local", "bin", "transreader.exe"))
+	}
+	if found, err := exec.LookPath("transreader"); err == nil {
+		paths = append(paths, found)
+	}
+	done := map[string]bool{}
+	for _, p := range paths {
+		key := strings.ToLower(filepath.Clean(p))
+		if done[key] {
+			continue
+		}
+		done[key] = true
+		if !strings.EqualFold(filepath.Ext(p), ".exe") || !fileExists(p) || sameProgram(p, exe) || !ourProgram(p) {
+			continue
+		}
+		if err := replaceCopy(exe, p); err != nil {
+			log.Printf("命令行工具更新失败：%s：%v", p, err)
+			continue
+		}
+		log.Printf("命令行工具已更新到当前版本：%s", p)
+	}
+}
+
+// temporaryBuild reports whether exe is a build go run left in a temporary
+// directory, not an installed app.
+func temporaryBuild(exe string) bool {
+	return strings.Contains(exe, "go-build") || strings.Contains(exe, os.TempDir())
 }
 
 func expandHome(path string) string {
@@ -159,7 +256,7 @@ func dirInPath(dir string) bool {
 		if abs, err := filepath.Abs(got); err == nil {
 			got = abs
 		}
-		if got == want {
+		if samePath(got, want) {
 			return true
 		}
 	}
@@ -190,7 +287,7 @@ func (a *app) installDialog(c *ui.Context) {
 	}
 	message := "会在 ~/.local/bin 创建 transreader 命令，并把 transreader-coach 安装到 " +
 		"~/.agents/skills。已存在的 Claude Code、Codex 等目录会建立链接。\n\n" +
-		"只在你点「安装」后执行，不会在后台自动安装。"
+		"只在你点「安装」后执行，不会在后台自动安装。" + cliUpdateNote
 	choice := ui.AlertDialog(c, &open, "安装命令行工具与 Skill", message, "取消", "安装")
 	a.mu.Lock()
 	a.installOpen = open
@@ -233,7 +330,7 @@ func (a *app) startInstall() {
 			msg += fmt.Sprintf("；skill %s，链接 %d 个 Agent", result.Skill.Version, len(result.Skill.Linked))
 		}
 		if !result.InPath {
-			msg += "；" + filepath.Dir(result.Link) + " 不在 PATH，需要加到 shell 配置"
+			msg += "；" + filepath.Dir(result.Link) + " 不在 PATH，" + pathHint(filepath.Dir(result.Link))
 		}
 		a.mu.Lock()
 		a.installBusy = false
@@ -271,7 +368,7 @@ func cmdDoctor(c *cliContext, args []string) (any, []string, error) {
 	cliInfo := map[string]any{"inPath": false, "executable": exe}
 	if found, err := exec.LookPath("transreader"); err == nil {
 		cliInfo["command"] = found
-		cliInfo["inPath"] = sameFile(found, exe)
+		cliInfo["inPath"] = sameProgram(found, exe)
 	}
 	data := map[string]any{
 		"version":       appVersion(),
@@ -300,11 +397,11 @@ func cmdDoctor(c *cliContext, args []string) (any, []string, error) {
 		warnings = append(warnings, "未配置 API Key：可以读历史、讲解、出题，但不能新翻译")
 	}
 	if found, err := exec.LookPath("transreader"); err == nil {
-		if resolved, err := filepath.EvalSymlinks(found); err == nil && resolved != exe {
+		if resolved, err := filepath.EvalSymlinks(found); err == nil && !sameProgram(resolved, exe) {
 			warnings = append(warnings, "PATH 里的 transreader 指向另一个可执行文件："+resolved)
 		}
 	} else {
-		warnings = append(warnings, "transreader 不在 PATH 里：在菜单栏「安装命令行工具与 Skill…」里安装")
+		warnings = append(warnings, "transreader 不在 PATH 里：在"+trayMenuName+"「安装命令行工具与 Skill…」里安装")
 	}
 
 	store, err := openHistory()

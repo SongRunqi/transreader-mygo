@@ -673,7 +673,7 @@ func (s *setCtx) shortcutsPage() {
 			s.shortcutRow(i)
 		}
 	})
-	ui.Text(c, "点一下组合键，再按下新的；Esc 取消，Delete 恢复默认。置顶和划词开关默认不设，菜单栏里也能切换。").
+	ui.Text(c, "点一下组合键，再按下新的；Esc 取消，Delete 恢复默认。置顶和划词开关默认不设，"+trayMenuName+"里也能切换。").
 		FontSize(11.5).TextColor(pal.muted).PaddingStart(4)
 }
 

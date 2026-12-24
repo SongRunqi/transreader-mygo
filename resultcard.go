@@ -271,6 +271,9 @@ func (a *app) placeResultCard() {
 				e.PreventDefault()
 				a.closeResultCard()
 			})
+			// No system frame around the panel, which is far larger than
+			// the card: only the card's own border and shadow show.
+			plainPanel(win)
 			a.cardWin.Store(win)
 			changed = true
 		}

@@ -20,6 +20,32 @@ const (
 	centredWidth  float32 = 452
 )
 
+// The widths of the tab bar, in DIPs, with its labels and with its icons
+// alone: what the header needs free in its middle to centre it.
+const (
+	tabsLabelledWidth float32 = 330
+	tabsIconWidth     float32 = 145
+)
+
+// headerLayout gives side, how much room each side of the header keeps
+// when the tabs are centred on the window: the wider of the left inset, the
+// traffic lights on macOS, and the right one, the pin and the window
+// buttons on Windows. On macOS the left wins, as before; on Windows the right does,
+// where the buttons alone are about 140 wide and nothing is on the left.
+//
+// withLabels says whether the tabs keep their labels, and centred whether
+// they are centred on the window, for a window this wide.
+func headerLayout(width, leftPad, edge, pinWidth float32) (side float32, withLabels, centred bool) {
+	side = max(leftPad, edge+pinWidth+6)
+	withLabels = width >= labelledWidth && width-2*side >= tabsLabelledWidth
+	tabs := tabsIconWidth
+	if withLabels {
+		tabs = tabsLabelledWidth
+	}
+	centred = width >= centredWidth && width-2*side >= tabs
+	return side, withLabels, centred
+}
+
 // view builds the whole window: the header with the tabs, and the content.
 func (a *app) view(c *ui.Context) {
 	pal := paletteFor(a.dark(c))
@@ -49,16 +75,14 @@ func (a *app) header(c *ui.Context, pal palette, bar ui.TitleBar) {
 	}
 
 	// The pin sits at the right edge of the header, out of the flow. The tabs
-	// are centred on the window when there is room: the room the traffic
-	// lights take on the left is given back as padding on the right of their
-	// row. In a narrower window that padding goes, and the tabs follow the
-	// lights.
+	// are centred on the window when there is room: each side keeps clear of
+	// what sits on it, the traffic lights on the left on macOS, the pin and
+	// Windows' buttons on the right, by the wider of the two, so that the
+	// row's middle is the window's. In a narrower window that goes, and the
+	// tabs follow the lights.
 	const pinWidth float32 = 28
-	pad := leftPad - edge
 	width, _ := c.Size()
-	if width < centredWidth || pad < 0 {
-		pad = 0
-	}
+	side, withLabels, centred := headerLayout(width, leftPad, edge, pinWidth)
 
 	ui.Row(c).Height(headerHeight).Shrink(0).
 		PaddingStart(leftPad).PaddingEnd(edge).
@@ -68,14 +92,15 @@ func (a *app) header(c *ui.Context, pal palette, bar ui.TitleBar) {
 		DragWindow().
 		Children(func() {
 			center := ui.Row(c).Grow(1).AlignItems(ui.Center).Clip()
-			if pad == 0 {
-				// Too narrow to centre them: they follow the buttons.
-				center.Justify(ui.Start).PaddingStart(8)
+			if centred {
+				center.Justify(ui.Center).PaddingStart(side - leftPad).PaddingEnd(side - edge)
 			} else {
-				center.Justify(ui.Center).PaddingEnd(pad)
+				// Too narrow to centre them: they follow the buttons, clear
+				// of the pin.
+				center.Justify(ui.Start).PaddingStart(8).PaddingEnd(pinWidth + 6)
 			}
 			center.Children(func() {
-				a.tabs(c, pal, width >= labelledWidth)
+				a.tabs(c, pal, withLabels)
 			})
 			pin := ui.Box(c).Size(pinWidth, 22).Absolute().Right(edge).Top(8)
 			pin.Children(func() {
