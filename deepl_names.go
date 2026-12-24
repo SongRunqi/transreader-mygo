@@ -29,7 +29,9 @@ var notNames = map[string]bool{
 
 // isNameWord reports whether a word reads as a name: a capital inside it, as
 // in GitHub or iPhone, or a capital first letter where no sentence starts.
-func isNameWord(w string, sentenceStart bool) bool {
+// In a title-case heading every word starts with a capital, so there only a
+// capital inside a word, or a word all in capitals like API, counts.
+func isNameWord(w string, sentenceStart, titleCase bool) bool {
 	rs := []rune(w)
 	if len(rs) < 2 || notNames[w] {
 		return false
@@ -39,7 +41,44 @@ func isNameWord(w string, sentenceStart bool) bool {
 			return true
 		}
 	}
+	if titleCase {
+		return strings.ToUpper(w) == w && strings.ToLower(w) != w
+	}
 	return !sentenceStart && unicode.IsUpper(rs[0])
+}
+
+// titleSmallWords are the words a title-case heading leaves in lower case.
+var titleSmallWords = map[string]bool{
+	"a": true, "an": true, "the": true, "and": true, "or": true, "but": true, "nor": true,
+	"for": true, "so": true, "yet": true, "of": true, "in": true, "on": true, "at": true,
+	"to": true, "by": true, "from": true, "with": true, "as": true, "into": true, "onto": true,
+	"via": true, "vs": true, "over": true, "per": true, "up": true, "out": true, "off": true,
+	"is": true, "are": true, "be": true, "your": true, "our": true, "its": true,
+}
+
+// isTitleCase reports whether s is written like a heading, as in "Large
+// Language Models": at least two words, and every word but the small ones
+// begins with a capital. A word after a hyphen may be either, as in
+// "Step-by-step Guide", and so may a name like iPhone. A sentence has lower-case words besides those.
+func isTitleCase(s string) bool {
+	capital := 0
+	for _, loc := range nameWordRe.FindAllStringIndex(s, -1) {
+		w := s[loc[0]:loc[1]]
+		if loc[0] > 0 && s[loc[0]-1] == '-' {
+			continue
+		}
+		r := []rune(w)
+		switch {
+		case isNameWord(w, true, false):
+			// A name like iPhone keeps its own casing.
+		case unicode.IsUpper(r[0]):
+			capital++
+		case titleSmallWords[strings.ToLower(w)]:
+		default:
+			return false
+		}
+	}
+	return capital >= 2
 }
 
 // startsAfter reports whether a word that follows text begins a sentence or
@@ -60,10 +99,11 @@ func protectNames(s string) (string, bool) {
 	last := 0
 	open := false
 	found := false
+	title := isTitleCase(s)
 	for _, loc := range nameWordRe.FindAllStringIndex(s, -1) {
 		w := s[loc[0]:loc[1]]
 		between := s[last:loc[0]]
-		name := isNameWord(w, startsAfter(s[:loc[0]]))
+		name := isNameWord(w, startsAfter(s[:loc[0]]), title)
 		if open && (!name || strings.TrimSpace(between) != "" || strings.Count(between, " ") > 1) {
 			b.WriteString("</" + keepTag + ">")
 			open = false

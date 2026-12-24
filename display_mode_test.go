@@ -288,3 +288,19 @@ func TestCLITranslateModes(t *testing.T) {
 		t.Errorf("--mode tree: %+v", env.Error)
 	}
 }
+
+// TestShownTenseHidesNone checks a sentence with no tense gets no tense
+// pill, as the structure pill already names it a phrase or an imperative.
+func TestShownTenseHidesNone(t *testing.T) {
+	for in, want := range map[string]string{
+		"无（非完整句）":      "",
+		"无（祈使句）":       "",
+		"无":            "",
+		"一般现在时":        "一般现在时",
+		"一般现在时 / 被动语态": "一般现在时 / 被动语态",
+	} {
+		if got := shownTense(in); got != want {
+			t.Errorf("shownTense(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

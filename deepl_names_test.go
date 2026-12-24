@@ -8,11 +8,18 @@ import (
 
 func TestProtectNames(t *testing.T) {
 	for in, want := range map[string]string{
-		"Get done ahead of Claude.":                 "Get done ahead of <x>Claude</x>.",
-		"Install Claude Code with npm.":             "Install <x>Claude Code</x> with npm.",
-		"GitHub Actions runs the tests.":            "<x>GitHub Actions</x> runs the tests.",
-		"Buy an iPhone on Monday.":                  "Buy an <x>iPhone</x> on Monday.",
-		"I wrote it in English.":                    "I wrote it in English.",
+		"Get done ahead of Claude.":      "Get done ahead of <x>Claude</x>.",
+		"Install Claude Code with npm.":  "Install <x>Claude Code</x> with npm.",
+		"GitHub Actions runs the tests.": "<x>GitHub Actions</x> runs the tests.",
+		"Buy an iPhone on Monday.":       "Buy an <x>iPhone</x> on Monday.",
+		"I wrote it in English.":         "I wrote it in English.",
+		// A title-case heading is not a row of names.
+		"Recursive Self-Improvement":                "Recursive Self-Improvement",
+		"Large Language Models":                     "Large Language Models",
+		"The Art of War":                            "The Art of War",
+		"Using GitHub Actions":                      "Using <x>GitHub</x> Actions",
+		"REST API Design":                           "<x>REST API</x> Design",
+		"Getting Started with iPhone":               "Getting Started with <x>iPhone</x>",
 		"He said \"Hello there.\" & left <quickly>": "He said \"Hello there.\" &amp; left &lt;quickly&gt;",
 	} {
 		got, _ := protectNames(in)
@@ -21,6 +28,22 @@ func TestProtectNames(t *testing.T) {
 		}
 		if back := unprotectNames(got); back != in {
 			t.Errorf("unprotectNames gives %q, want %q", back, in)
+		}
+	}
+}
+
+func TestIsTitleCase(t *testing.T) {
+	for s, want := range map[string]bool{
+		"Recursive Self-Improvement":    true,
+		"The Art of War":                true,
+		"Step-by-step Guide":            true,
+		"Getting started":               false,
+		"Install Claude Code with npm.": false,
+		"Get done ahead of Claude.":     false,
+		"Claude":                        false,
+	} {
+		if got := isTitleCase(s); got != want {
+			t.Errorf("isTitleCase(%q) = %v, want %v", s, got, want)
 		}
 	}
 }
