@@ -33,6 +33,9 @@ func main() {
 
 func runGUI() {
 	setupLogging()
+	// The command line tool is a copy of the app on Windows: bring it up to
+	// this version, as an update leaves it the old one.
+	go refreshCommandLine()
 	// Updates are built in by mygo build, from the updates in mygo.json:
 	// installed apps check GitHub releases, and this window offers them.
 	mygo.Use(updaternative.Plugin)

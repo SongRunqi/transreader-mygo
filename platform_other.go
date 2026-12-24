@@ -96,3 +96,7 @@ func samePath(a, b string) bool { return a == b }
 // sameProgram reports whether a and b are the same program: the command
 // line tool is a link to the app here.
 func sameProgram(a, b string) bool { return sameFile(a, b) }
+
+// cliUpdateNote is empty: the command line tool is a link to the app here,
+// so it follows the app's updates by itself.
+const cliUpdateNote = ""

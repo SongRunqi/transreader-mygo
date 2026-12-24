@@ -130,3 +130,7 @@ func sameProgram(a, b string) bool {
 	db, err := os.ReadFile(b)
 	return err == nil && bytes.Equal(da, db)
 }
+
+// cliUpdateNote tells, in the install confirmation, that the copy of the
+// command line tool follows the app's updates (refreshCommandLine).
+const cliUpdateNote = "Windows 上命令是应用的一份副本，应用更新后再打开时，会把已装的这份换成新版本。"
