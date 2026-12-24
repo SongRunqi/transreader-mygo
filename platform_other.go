@@ -77,3 +77,22 @@ func headerInsets(bar ui.TitleBar) (left, right float32) {
 	}
 	return left, 10
 }
+
+// plainPanel leaves a panel as MyGo made it: macOS draws no frame around a
+// transparent window.
+func plainPanel(*mygo.Window) {}
+
+// trayMenuName is where the tray's menu is, as the app's hints name it.
+const trayMenuName = "菜单栏"
+
+// pathHint says how to put dir on the PATH: a line in the shell's profile.
+func pathHint(dir string) string {
+	return "在 shell 配置里加：export PATH=\"" + dir + ":$PATH\""
+}
+
+// samePath compares two directories exactly, as macOS's PATH lookup does.
+func samePath(a, b string) bool { return a == b }
+
+// sameProgram reports whether a and b are the same program: the command
+// line tool is a link to the app here.
+func sameProgram(a, b string) bool { return sameFile(a, b) }

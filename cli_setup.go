@@ -59,7 +59,7 @@ func cmdSetup(c *cliContext, args []string) (any, []string, error) {
 	}
 	var warnings []string
 	if !result.InPath {
-		warnings = append(warnings, fmt.Sprintf("%s 不在 PATH 里；在 shell 配置里加：export PATH=\"%s:$PATH\"", dir, dir))
+		warnings = append(warnings, dir+" 不在 PATH 里；"+pathHint(dir))
 	}
 	if strings.Contains(result.Executable, "go-build") || strings.Contains(result.Executable, os.TempDir()) {
 		warnings = append(warnings, "当前可执行文件在临时目录里（go run）；用安装后的 .app 运行 setup 才会得到长期入口")
@@ -108,7 +108,7 @@ func installShim(binDir, exe string, force bool) (string, error) {
 		return "", apperr.WithHint("io", "创建目录失败："+err.Error(), "")
 	}
 	if _, err := os.Lstat(dest); err == nil {
-		if sameFile(dest, exe) {
+		if sameProgram(dest, exe) {
 			return dest, nil
 		}
 		if !force {
@@ -159,7 +159,7 @@ func dirInPath(dir string) bool {
 		if abs, err := filepath.Abs(got); err == nil {
 			got = abs
 		}
-		if got == want {
+		if samePath(got, want) {
 			return true
 		}
 	}
@@ -233,7 +233,7 @@ func (a *app) startInstall() {
 			msg += fmt.Sprintf("；skill %s，链接 %d 个 Agent", result.Skill.Version, len(result.Skill.Linked))
 		}
 		if !result.InPath {
-			msg += "；" + filepath.Dir(result.Link) + " 不在 PATH，需要加到 shell 配置"
+			msg += "；" + filepath.Dir(result.Link) + " 不在 PATH，" + pathHint(filepath.Dir(result.Link))
 		}
 		a.mu.Lock()
 		a.installBusy = false
@@ -271,7 +271,7 @@ func cmdDoctor(c *cliContext, args []string) (any, []string, error) {
 	cliInfo := map[string]any{"inPath": false, "executable": exe}
 	if found, err := exec.LookPath("transreader"); err == nil {
 		cliInfo["command"] = found
-		cliInfo["inPath"] = sameFile(found, exe)
+		cliInfo["inPath"] = sameProgram(found, exe)
 	}
 	data := map[string]any{
 		"version":       appVersion(),
@@ -300,11 +300,11 @@ func cmdDoctor(c *cliContext, args []string) (any, []string, error) {
 		warnings = append(warnings, "未配置 API Key：可以读历史、讲解、出题，但不能新翻译")
 	}
 	if found, err := exec.LookPath("transreader"); err == nil {
-		if resolved, err := filepath.EvalSymlinks(found); err == nil && resolved != exe {
+		if resolved, err := filepath.EvalSymlinks(found); err == nil && !sameProgram(resolved, exe) {
 			warnings = append(warnings, "PATH 里的 transreader 指向另一个可执行文件："+resolved)
 		}
 	} else {
-		warnings = append(warnings, "transreader 不在 PATH 里：在菜单栏「安装命令行工具与 Skill…」里安装")
+		warnings = append(warnings, "transreader 不在 PATH 里：在"+trayMenuName+"「安装命令行工具与 Skill…」里安装")
 	}
 
 	store, err := openHistory()
