@@ -27,5 +27,10 @@
   {"text": "The basicsGet done ahead of Claude.", "sentences": 2, "expect": [{"tense_has": "无"}, {"zh_has": "Claude"}],
    "deepl": {"sentences": 1, "expect": [{"any_has": "连在", "zh_has": "Claude"}]}},
   {"text": "Getting started\nInstall Claude Code with npm.", "sentences": 2, "expect": [{"tense_has": "无"}, {"tense_has": "无", "zh_has": "Claude Code"}]},
-  {"text": "GitHub Actions runs the tests on every push.", "expect": [{"zh_has": "GitHub", "roles": {"GitHub Actions": "主语"}}]}
+  {"text": "GitHub Actions runs the tests on every push.", "expect": [{"zh_has": "GitHub", "roles": {"GitHub Actions": "主语"}}]},
+  {"text": "Recursive Self-Improvement", "expect": [{"tense_has": "无", "zh_has": "自我", "roles": {"Recursive": "定语", "Self-Improvement": "中心词"}}]},
+  {"text": "Large Language Models", "expect": [{"tense_has": "无", "zh_has": "语言模型", "roles": {"Models": "中心词"}}]},
+  {"text": "The Art of War", "expect": [{"tense_has": "无", "not_roles": {"Art": "标题"}}]},
+  {"text": "Getting Started with Docker", "expect": [{"tense_has": "无", "zh_has": "Docker"}]},
+  {"text": "Reinforcement Learning from Human Feedback", "expect": [{"tense_has": "无", "zh_has": "强化学习"}]}
 ]

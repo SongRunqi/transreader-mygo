@@ -22,7 +22,7 @@ const promptRead = "" +
 	"## 输出\n" +
 	"输出一个 JSON 对象 `{\"sentences\": [...]}`，每句一个对象，字段依次是 `en`、`zh`、`structure`、`tense`、`analysis`、`tip`，拿不准时再加 `uncertain`。按这个顺序写，界面会边收边显示；不要输出 JSON 以外的内容。\n" +
 	"- `en` 照抄原文这一句；`structure` 用几个字概括句型；`tense` 写时态和语态。\n" +
-	"- `zh` 是自然的中文意译。产品、公司、人名和代码标识符（如 Claude、GitHub、npm）照写英文，不翻译；一般的技术术语译成中文，在括号里附英文，如「注意力机制（attention mechanism）」。\n" +
+	"- `zh` 是自然的中文意译。产品、公司、人名和代码标识符（如 Claude、GitHub、npm）照写英文，不翻译；一般的技术术语译成中文，在括号里附英文，如「注意力机制（attention mechanism）」。标题和短语也整个译成中文：标题里每个词都首字母大写，这不说明它是名称，普通词照常翻译。意群的 `zh` 同样写中文释义。\n" +
 	analysisTreeRules +
 	"\n" +
 	"## 例子\n" +
@@ -63,13 +63,14 @@ const promptRead = "" +
 	"    ]},\n" +
 	"    \"tip\": \"Let's = Let us，省略了主语 you；discuss it tomorrow 是不带 to 的不定式，作 us 的宾语补足语。祈使句没有时态。\"\n" +
 	"  },\n" +
+	nounPhraseExample +
 	"  {\n" +
 	"    \"en\": \"Getting started\",\n" +
 	"    \"zh\": \"入门\",\n" +
 	"    \"structure\": \"标题（非完整句）\",\n" +
 	"    \"tense\": \"无（非完整句）\",\n" +
 	"    \"analysis\": {\"chunks\": [\n" +
-	"      {\"role\": \"标题\", \"en\": \"Getting started\", \"zh\": \"入门\"}\n" +
+	"      {\"role\": \"中心词\", \"en\": \"Getting started\", \"zh\": \"入门\"}\n" +
 	"    ]},\n" +
 	"    \"tip\": \"这是标题，原文里它和下一句之间缺了换行，所以分成两项。\"\n" +
 	"  },\n" +
@@ -89,6 +90,27 @@ const promptRead = "" +
 	"]}\n" +
 	"```\n"
 
+// nounPhraseExample is a title-case heading analysed as the noun phrase it
+// is, for both grammar prompts; the DeepL one leaves out its zh.
+const nounPhraseExample = nounPhraseEN + nounPhraseZH + nounPhraseRest + ",\n"
+
+const nounPhraseEN = "" +
+	"  {\n" +
+	"    \"en\": \"Distributed Training Strategies\",\n"
+
+const nounPhraseZH = "    \"zh\": \"分布式训练策略\",\n"
+
+const nounPhraseRest = "" +
+	"    \"structure\": \"名词短语（非完整句）\",\n" +
+	"    \"tense\": \"无（非完整句）\",\n" +
+	"    \"analysis\": {\"chunks\": [\n" +
+	"      {\"role\": \"定语\", \"en\": \"Distributed\", \"zh\": \"分布式的\"},\n" +
+	"      {\"role\": \"定语\", \"en\": \"Training\", \"zh\": \"训练\"},\n" +
+	"      {\"role\": \"中心词\", \"en\": \"Strategies\", \"zh\": \"策略\"}\n" +
+	"    ]},\n" +
+	"    \"tip\": \"没有谓语的名词短语，Strategies 是中心词，前面两个词都修饰它；名词 Training 也能作定语。\"\n" +
+	"  }"
+
 // promptReader says who reads the analysis and what a tip is for.
 const promptReader = "" +
 	"## 读者\n" +
@@ -104,7 +126,7 @@ const promptSourceNote = "" +
 // own first step, which is how the sentences are cut.
 const analysisMethod = "" +
 	"2. **找谓语**：先找出句子里真正的限定动词，也就是带时态、随主语变化的那个动词，连同它前面的助动词、情态动词。分词、不定式、动名词不是谓语。一个限定动词都没有的，就是短语或碎片。\n" +
-	"3. **定句型**：陈述句、疑问句、祈使句、感叹句，或标题、短语这类非完整句。疑问句和倒装句先在心里还原成正常语序，再判断主语和谓语。\n" +
+	"3. **定句型**：陈述句、疑问句、祈使句、感叹句，或标题、短语这类非完整句。疑问句和倒装句先在心里还原成正常语序，再判断主语和谓语。非完整句也按它内部的结构标：名词短语里被修饰的核心词标「中心词」，前后的修饰语标「定语」；「标题」「短语」是句型，写在 `structure` 里，不作 `role`。\n" +
 	"4. **按作用标成分**：每一块按它在句中起的作用标 `role`，而不是按它站的位置。比如 There be 句里 There 是引导词，真正的主语在 be 后面；形式主语 it 句和 It is…that 强调句里，真正的主语在后面；Let's 里的 's（us）是宾语。\n" +
 	"5. **没有就写没有**：主语省略时不补主语，在 `tip` 里说明省略了什么；没有时态的句子（祈使句、标题、短语）`tense` 写「无（祈使句）」或「无（非完整句）」，不去套一个时态。\n" +
 	"6. **缩写**：Let's、it's、I'm、we'll 这类代词加动词的缩写，两部分是不同成分，就拆成两个叶子，`en` 只在原文上切开、不改写（Let + 's），`zh` 写出完整形式；don't、isn't、can't 这类助动词或系动词加 not 的缩写不拆，归入谓语。\n"
@@ -115,7 +137,8 @@ const analysisRoles = "" +
 	"## 成分名称\n" +
 	"`role` 从下面的名称里选，界面按名称给成分上色；更细的说明（比如这个状语是不定式、这个宾语是从句的一部分）写进 `tip`。\n" +
 	"- 句子成分：主语、形式主语、谓语、非谓语动词、宾语、间接宾语、表语、宾语补足语、定语、同位语、状语、时间状语、地点状语、原因状语、目的状语、条件状语、方式状语、让步状语、结果状语、插入语\n" +
-	"- 连接和其他：连词、引导词、标题、标点\n" +
+	"- 短语内部：中心词\n" +
+	"- 连接和其他：连词、引导词、标点\n" +
 	"- 分支节点（带 children）用从句或短语的名称：主语从句、宾语从句、表语从句、同位语从句、定语从句、状语从句、并列分句、不定式短语、分词短语、动名词短语、介词短语、独立主格；也可以直接用上面的句子成分名称，比如作宾语补足语的短语就写「宾语补足语」。\n"
 
 // analysisTreeRules are the rules both grammar prompts give for the tree and

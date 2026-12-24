@@ -117,7 +117,7 @@ const promptGrammarDeepL = "" +
 	"## 输出\n" +
 	"输出一个 JSON 对象 `{\"sentences\": [...]}`，每句一个对象，字段依次是 `en`、`structure`、`tense`、`analysis`、`tip`，拿不准时再加 `uncertain`。按这个顺序写，界面会边收边显示；不要输出 `zh`（译文已经有了），也不要输出 JSON 以外的内容。\n" +
 	"- `en` 照抄原文这一句；`structure` 用几个字概括句型；`tense` 写时态和语态。\n" +
-	"- 意群的 `zh` 是这一块的中文释义，尽量和给出的译文用词一致；产品、公司、人名和代码标识符照写英文。\n" +
+	"- 意群的 `zh` 是这一块的中文释义，尽量和给出的译文用词一致；产品、公司、人名和代码标识符照写英文。译文把普通英文词原样留下时（标题里首字母大写的词常这样），意群的 `zh` 照样写它的中文释义。\n" +
 	"- 如果某句不是英文、没有可分析的结构，`chunks` 给一个整体的叶子，在 `tip` 里说明即可。\n" +
 	analysisTreeRules +
 	"\n" +
@@ -156,7 +156,8 @@ const promptGrammarDeepL = "" +
 	"      {\"role\": \"标点\", \"en\": \".\", \"zh\": \"。\"}\n" +
 	"    ]},\n" +
 	"    \"tip\": \"Let's = Let us，省略了主语 you；discuss it tomorrow 是不带 to 的不定式，作 us 的宾语补足语。祈使句没有时态。\"\n" +
-	"  }\n" +
+	"  },\n" +
+	nounPhraseEN + nounPhraseRest + "\n" +
 	"]}\n" +
 	"```\n"
 

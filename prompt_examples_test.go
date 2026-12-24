@@ -115,7 +115,7 @@ func TestPromptExamplesUseTheRoleList(t *testing.T) {
 			walk(s.Analysis.Chunks)
 		}
 	}
-	plain := map[string]bool{"标题": true, "标点": true, "插入语": true, "介词短语": true, "不定式短语": true, "分词短语": true, "动名词短语": true, "独立主格": true}
+	plain := map[string]bool{"中心词": true, "标点": true, "插入语": true, "介词短语": true, "不定式短语": true, "分词短语": true, "动名词短语": true, "独立主格": true}
 	pal := paletteFor(false)
 	for r := range roles {
 		if _, ok := pal.roleColor(r); !ok && !plain[r] {

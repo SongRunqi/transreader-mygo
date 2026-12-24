@@ -225,7 +225,8 @@ func sentenceZH(c *ui.Context, pal palette, zh string) {
 // metaTags draws the structure and tense pills under the sentence, and a
 // 可能不准 pill when the model said it is unsure of its analysis.
 func metaTags(c *ui.Context, pal palette, s *Sentence) {
-	if s.Structure == "" && s.Tense == "" && s.Uncertain == "" {
+	tense := shownTense(s.Tense)
+	if s.Structure == "" && tense == "" && s.Uncertain == "" {
 		return
 	}
 	ui.Row(c).Wrap().Gap(6).Margin(8, 0, 14, 0).Children(func() {
@@ -233,12 +234,23 @@ func metaTags(c *ui.Context, pal palette, s *Sentence) {
 			ui.Text(c, s.Structure).FontSize(11).TextColor(pal.muted).
 				Padding(2, 10).Radius(4).Background(pal.secondaryBtn)
 		}
-		if s.Tense != "" {
-			ui.Text(c, s.Tense).FontSize(11).TextColor(pal.tense).
+		if tense != "" {
+			ui.Text(c, tense).FontSize(11).TextColor(pal.tense).
 				Padding(2, 10).Radius(4).Background(pal.secondaryBtn)
 		}
 		doubtPill(c, pal, s, 10)
 	})
+}
+
+// shownTense is the tense pill's text: none for a sentence with no tense,
+// which the prompts write as 无（祈使句） or 无（非完整句）, since the
+// structure pill beside it already says what kind of sentence it is.
+func shownTense(tense string) string {
+	t := strings.TrimSpace(tense)
+	if t == "无" || strings.HasPrefix(t, "无（") || strings.HasPrefix(t, "无(") {
+		return ""
+	}
+	return t
 }
 
 // doubtPill is the 可能不准 mark of a sentence the model was unsure of.
