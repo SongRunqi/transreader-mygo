@@ -27,7 +27,7 @@ func (a *app) deeplUsageChip(c *ui.Context, pal palette) {
 	if low {
 		col = pal.orange
 	}
-	el := ui.Row(c).Gap(5).Padding(4, 9).Radius(6).AlignItems(ui.Center)
+	el := ui.Row(c).Gap(5).Padding(4, 9).Radius(6).AlignItems(ui.Center).Shrink(0)
 	if el.Hovered() {
 		el.Background(pal.secondaryBtn)
 	}
@@ -35,10 +35,19 @@ func (a *app) deeplUsageChip(c *ui.Context, pal palette) {
 		if deeplKeys.isFetching() {
 			spinnerRing(c, pal)
 		}
-		ui.Text(c, text).FontSize(12).TextColor(col)
+		ui.Text(c, text).FontSize(12).TextColor(col).SingleLine()
 	})
 	el.Cursor(ui.CursorPointer).Label(text).Tooltip(strings.Join(lines, "\n"))
 	if el.Clicked() {
 		go a.refreshDeepLUsage(0)
 	}
+}
+
+// deeplUsageText is what deeplUsageChip says, or "" when it shows nothing.
+func (a *app) deeplUsageText() string {
+	if !a.cfg.UseDeepL() || len(a.cfg.DeepLKeys) == 0 {
+		return ""
+	}
+	text, _ := deeplSummary(deeplKeys.views(a.cfg.DeepLKeys))
+	return text
 }

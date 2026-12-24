@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo/ui"
+	"transreader-go/internal/config"
 )
 
 // composerApp is a test app whose provider is a local server that answers
@@ -190,5 +191,58 @@ func TestResultsShowSourceChip(t *testing.T) {
 	tt := ui.NewTester(a.view, 900, 700)
 	if !tt.HasText("输入") {
 		t.Fatalf("texts %q", tt.Texts())
+	}
+}
+
+// TestComposerLayoutFitsTheWidth checks that the row under the input gives up
+// its words, then the usage's place, then the switch's long labels, and that
+// what it keeps fits: the default window used to squeeze the buttons' words
+// into one character a line and push the send button out of the box.
+func TestComposerLayoutFitsTheWidth(t *testing.T) {
+	usage := "DeepL 剩余 142.2 万字符"
+	for _, c := range []struct {
+		window float32
+		usage  string
+		want   barLayout
+	}{
+		{900, usage, barLayout{labels: true, usageInRow: true}},
+		{600, usage, barLayout{labels: true, usageInRow: true}},
+		{480, usage, barLayout{}},
+		{370, usage, barLayout{}},
+		{300, usage, barLayout{shortSwitch: true}},
+		{370, "", barLayout{usageInRow: true}},
+		{480, "", barLayout{labels: true, usageInRow: true}},
+	} {
+		if got := composerLayout(composerInnerWidth(c.window), c.usage, true); got != c.want {
+			t.Errorf("window %v usage %q: %+v, want %+v", c.window, c.usage, got, c.want)
+		}
+	}
+	if got := composerLayout(composerInnerWidth(300), "", false); !got.labels {
+		t.Errorf("without a switch a narrow window keeps the words: %+v", got)
+	}
+}
+
+// TestComposerRowWordsStayOnOneLine draws the input at the width of the
+// default window, with DeepL's usage showing, and checks that each word of the
+// row is drawn whole on one line inside the input.
+func TestComposerRowWordsStayOnOneLine(t *testing.T) {
+	a := composerApp(t)
+	a.cfg.DeepLKeys = []string{"k:fx"}
+	a.cfg.Engine = config.EngineDeepL
+	deeplKeys.mu.Lock()
+	*deeplKeys.state("k:fx") = deeplKeyState{Known: true, Limit: 2000000, Count: 578000}
+	deeplKeys.mu.Unlock()
+	t.Cleanup(func() {
+		deeplKeys.mu.Lock()
+		delete(deeplKeys.states, "k:fx")
+		deeplKeys.mu.Unlock()
+	})
+	for _, w := range []int{370, 600, 900} {
+		tt := ui.NewTester(a.view, w, 700)
+		for _, want := range []string{"DeepL 剩余 142.2 万字符", "DeepL"} {
+			if !tt.HasText(want) {
+				t.Errorf("width %d: missing %q in %q", w, want, tt.Texts())
+			}
+		}
 	}
 }

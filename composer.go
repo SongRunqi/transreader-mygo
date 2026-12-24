@@ -37,10 +37,15 @@ func (a *app) composer(c *ui.Context, pal palette) {
 			box := ui.Column(c).Gap(6).Padding(10, 12, 8, 12).Radius(12).
 				Background(pal.tertiary).Border(1, pal.border).
 				Shadow(0, 2, 8, 0, pal.shadow)
+			width, _ := c.Size()
+			placeholder := "输入或粘贴英文，回车翻译；一个单词会查词典"
+			if textWidth(placeholder, 14) > composerInnerWidth(width)-6 {
+				placeholder = "输入英文，回车翻译" // a narrow window cuts the long one off
+			}
 			box.Children(func() {
 				in := ui.TextAreaBase(c, &a.compose.draft).Lines(1, 6).
 					FontSize(14).LineHeight(1.6).TextColor(pal.text).
-					Placeholder("输入或粘贴英文，回车翻译；一个单词会查词典").
+					Placeholder(placeholder).
 					PlaceholderColor(pal.muted).
 					Label("要翻译的英文").
 					FillWidth()
@@ -50,15 +55,23 @@ func (a *app) composer(c *ui.Context, pal palette) {
 				}
 				a.composerBar(c, pal)
 			})
-			composerHints(c, pal, len(a.items) > 0, func() { a.clearResults() })
+			composerHints(c, pal, composerInnerWidth(width), len(a.items) > 0, func() { a.clearResults() })
 		})
 	})
 }
 
-// composerBar is the row inside the input under the text.
+// composerBar is the row inside the input under the text. A narrow window
+// first drops the buttons' words, keeping their icons, then moves DeepL's
+// usage to a line of its own and shortens the engine switch, so nothing in
+// the row wraps or runs out of the box.
 func (a *app) composerBar(c *ui.Context, pal palette) {
+	width, _ := c.Size()
+	usage := a.deeplUsageText()
+	hasSwitch := len(a.cfg.DeepLKeys) > 0
+	lay := composerLayout(composerInnerWidth(width), usage, hasSwitch)
+
 	ui.Row(c).Gap(2).AlignItems(ui.Center).Margin(0, 0, 0, -6).Children(func() {
-		composerButton(c, pal, iconClipboard, "剪贴板", "把剪贴板里的文字放进输入框", func() {
+		composerButton(c, pal, iconClipboard, "剪贴板", "把剪贴板里的文字放进输入框", lay.labels, func() {
 			if text := strings.TrimSpace(mygo.Clipboard.ReadText()); text != "" {
 				a.compose.draft = text
 				a.compose.at = -1
@@ -66,11 +79,13 @@ func (a *app) composerBar(c *ui.Context, pal palette) {
 				a.announce("剪贴板里没有文字")
 			}
 		})
-		composerButton(c, pal, lineIconCapture, "截图", "截图翻译", func() { a.captureTranslate() })
+		composerButton(c, pal, lineIconCapture, "截图", "截图翻译", lay.labels, func() { a.captureTranslate() })
 		ui.Spacer(c)
-		a.deeplUsageChip(c, pal)
-		if len(a.cfg.DeepLKeys) > 0 {
-			a.engineSwitch(c, pal)
+		if lay.usageInRow {
+			a.deeplUsageChip(c, pal)
+		}
+		if hasSwitch {
+			a.engineSwitch(c, pal, lay.shortSwitch)
 		}
 		ready := strings.TrimSpace(a.compose.draft) != ""
 		send := ui.Row(c).Size(30, 30).Center().Radius(8).Margin(0, 0, 0, 6).Shrink(0)
@@ -92,16 +107,102 @@ func (a *app) composerBar(c *ui.Context, pal palette) {
 			a.compose.draft = ""
 		}
 	})
+	if usage != "" && !lay.usageInRow {
+		ui.Row(c).Justify(ui.End).Margin(0, -4, 0, 0).Children(func() {
+			a.deeplUsageChip(c, pal)
+		})
+	}
+}
+
+// barLayout is what the row under the input shows at a width.
+type barLayout struct {
+	labels      bool // the buttons' words beside their icons
+	usageInRow  bool // DeepL's usage in the row, not on a line under it
+	shortSwitch bool // the engine switch's short labels
+}
+
+// The widths, in DIPs, of the parts of the row under the input.
+const (
+	composerButtonIcon  float32 = 26  // a button with its icon alone
+	composerSwitchWide  float32 = 150 // AI 模型 · DeepL
+	composerSwitchShort float32 = 124 // AI · DeepL
+	composerSendWidth   float32 = 36  // the send button and its margin
+	composerRowSlack    float32 = 16  // the gaps, and room to spare
+)
+
+// composerInnerWidth is the room in the row under the input in a window
+// width wide: the input's column less its padding and the box's.
+func composerInnerWidth(width float32) float32 {
+	col := width - 40
+	if col > resultsWidth {
+		col = resultsWidth
+	}
+	return col - 24 + 6
+}
+
+// composerLayout picks what the row shows in inner DIPs, giving up the
+// buttons' words first, then the usage's place in the row, then the switch's
+// long labels.
+func composerLayout(inner float32, usage string, hasSwitch bool) barLayout {
+	usageW := float32(0)
+	if usage != "" {
+		usageW = textWidth(usage, 12) + 18 + 16 // padding, and the spinner while it reads
+	}
+	need := func(l barLayout) float32 {
+		w := 2*composerButtonIcon + composerSendWidth + composerRowSlack
+		if l.labels {
+			w += textWidth("剪贴板", 12) + textWidth("截图", 12) + 10
+		}
+		if l.usageInRow {
+			w += usageW
+		}
+		if hasSwitch {
+			if l.shortSwitch {
+				w += composerSwitchShort
+			} else {
+				w += composerSwitchWide
+			}
+		}
+		return w
+	}
+	for _, l := range []barLayout{
+		{labels: true, usageInRow: true},
+		{usageInRow: true},
+		{},
+	} {
+		if need(l) <= inner {
+			return l
+		}
+	}
+	return barLayout{shortSwitch: true}
+}
+
+// textWidth guesses how wide s is at size: a Chinese character takes the
+// font size, any other about half of it and a bit.
+func textWidth(s string, size float32) float32 {
+	w := float32(0)
+	for _, r := range s {
+		if r >= 0x2E80 {
+			w += size
+		} else {
+			w += size * 0.6
+		}
+	}
+	return w
 }
 
 // engineSwitch picks what translates, the same setting as the settings page's
 // 翻译引擎: it shows only when there is a DeepL key to switch to.
-func (a *app) engineSwitch(c *ui.Context, pal palette) {
+func (a *app) engineSwitch(c *ui.Context, pal palette, short bool) {
 	sel := 0
 	if a.cfg.UseDeepL() {
 		sel = 1
 	}
-	if pillSegmented(c, pal, &sel, 150, "AI 模型", "DeepL").Changed() {
+	width, ai := composerSwitchWide, "AI 模型"
+	if short {
+		width, ai = composerSwitchShort, "AI"
+	}
+	if pillSegmented(c, pal, &sel, width, ai, "DeepL").Shrink(0).Changed() {
 		a.setEngine(sel == 1)
 	}
 }
@@ -126,8 +227,9 @@ func (a *app) setEngine(deepl bool) {
 }
 
 // composerButton is a quiet button inside the input: an icon and a word.
-func composerButton(c *ui.Context, pal palette, icon *ui.SVG, label, tip string, onClick func()) {
-	el := ui.Row(c).Gap(5).Padding(4, 7).Radius(6).AlignItems(ui.Center).Cursor(ui.CursorPointer)
+// Without its word, as in a narrow window, the tooltip still names it.
+func composerButton(c *ui.Context, pal palette, icon *ui.SVG, label, tip string, withLabel bool, onClick func()) {
+	el := ui.Row(c).Gap(5).Padding(4, 7).Radius(6).AlignItems(ui.Center).Cursor(ui.CursorPointer).Shrink(0)
 	color := pal.muted
 	if el.Hovered() {
 		el.Background(pal.text.Alpha(0.06))
@@ -135,7 +237,9 @@ func composerButton(c *ui.Context, pal palette, icon *ui.SVG, label, tip string,
 	}
 	el.Children(func() {
 		ui.Icon(c, icon).FontSize(12).TextColor(color)
-		ui.Text(c, label).FontSize(12).TextColor(color)
+		if withLabel {
+			ui.Text(c, label).FontSize(12).TextColor(color).SingleLine()
+		}
 	})
 	el.Label(label).Tooltip(tip)
 	if el.Clicked() {
@@ -145,21 +249,25 @@ func composerButton(c *ui.Context, pal palette, icon *ui.SVG, label, tip string,
 
 // composerHints is the line under the input: its keys, where the results go,
 // and the way to clear them.
-func composerHints(c *ui.Context, pal palette, canClear bool, clear func()) {
+// A narrow window leaves out where the results go, so the keys keep their
+// line.
+func composerHints(c *ui.Context, pal palette, inner float32, canClear bool, clear func()) {
 	ui.Row(c).Gap(6).AlignItems(ui.Center).Padding(0, 4).Height(22).Children(func() {
 		key := func(k string) {
 			ui.Box(c).Padding(0, 5).Radius(4).Border(1, pal.border).Background(pal.bg).Children(func() {
-				ui.Text(c, k).FontSize(10.5).TextColor(pal.muted)
+				ui.Text(c, k).FontSize(10.5).TextColor(pal.muted).SingleLine()
 			})
 		}
-		hint := func(s string) { ui.Text(c, s).FontSize(11.5).TextColor(pal.muted) }
+		hint := func(s string) { ui.Text(c, s).FontSize(11.5).TextColor(pal.muted).SingleLine().Shrink(0) }
 		key("↩")
 		hint("翻译")
 		key("⇧↩")
 		hint("换行")
 		key("↑")
 		hint("上一条")
-		hint("· 结果会存进「阅读」")
+		if inner >= composerHintsFull {
+			hint("· 结果会存进「阅读」")
+		}
 		ui.Spacer(c)
 		if canClear {
 			el := ui.Row(c).Padding(2, 7).Radius(6).Cursor(ui.CursorPointer)
@@ -176,6 +284,10 @@ func composerHints(c *ui.Context, pal palette, canClear bool, clear func()) {
 		}
 	})
 }
+
+// composerHintsFull is the room the line under the input needs to say where
+// the results go as well as its keys.
+const composerHintsFull float32 = 440
 
 // composerKey takes the input's keys before it does: Enter sends, Shift+Enter
 // breaks the line, Up and Down step through what was sent, Escape clears.
