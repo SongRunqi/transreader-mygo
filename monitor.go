@@ -49,9 +49,10 @@ type monitor struct {
 	lastDecision string
 	lastLogged   string
 	downOnBar    bool // the button went down over the selection bar or the card
-	// downInShot is a press while the system's screenshot tool showed: the
-	// drag that follows draws a region, and the screenshot is on its way to
-	// the clipboard, which a Cmd+C must not race.
+	// downInShot is a press on a capture tool's overlay (a screenshot's
+	// crosshair, an OCR app's region picker): the drag that follows draws a
+	// region, and the tool is about to write the clipboard, which a copy
+	// must not race.
 	downInShot bool
 	// downPt is where the pointer pressed, to tell a drag from a click.
 	downPt    mygo.Point
@@ -216,7 +217,7 @@ func (m *monitor) watchMouse(down bool, now time.Time, running bool) (selectionG
 			onBar = m.app.barPressed()
 		}
 		pt, known := m.pointerAt()
-		shot := running && m.desktop.ScreenshotActive()
+		shot := running && m.desktop.CaptureOverlay()
 		m.mu.Lock()
 		m.downAt = now
 		m.downOnBar = onBar
@@ -236,7 +237,7 @@ func (m *monitor) watchMouse(down bool, now time.Time, running bool) (selectionG
 			return selectionGesture{}, false
 		}
 		if shot {
-			m.note("", "", "截图中，不读取")
+			m.note("", "", "在截图或 OCR 的框选上，不读取")
 			return selectionGesture{}, false
 		}
 		at, known := m.pointerAt()
@@ -308,12 +309,12 @@ func (m *monitor) handle(g selectionGesture) {
 		return
 	}
 
-	// The selection is read through the accessibility API only, never with
-	// Cmd+C: a copy is an entry in every clipboard history app, and racing
-	// the clipboard has cost readers a screenshot that was landing.
+	// The accessibility API first; a copy only where it reads nothing.
 	var text string
 	if target, err := m.desktop.FocusedTarget(app.PID); err == nil {
-		text = m.readSelection(target)
+		text = m.readSelection(app, target)
+	} else {
+		text = m.copySelection(app.PID)
 	}
 	text = strings.TrimSpace(text)
 	if text == "" {
@@ -364,26 +365,45 @@ func (m *monitor) handle(g selectionGesture) {
 	}
 }
 
-// readSelection reads the focused element's selection. Apps whose element
-// answers with no selection, as web views and Electron apps often do, give
-// nothing: the selection is not copied instead.
-func (m *monitor) readSelection(target desktop.Target) string {
+// readSelection reads the focused element's selection, and copies it only
+// where the accessibility API gives none, as some web views and Electron
+// apps do.
+func (m *monitor) readSelection(app desktop.App, target desktop.Target) string {
 	text, err := target.Text()
-	if err != nil {
-		return ""
-	}
 	// A toolbar holds the app's own chrome, as a browser's address bar does:
-	// never translate its text.
-	if text.InToolbar {
+	// never translate its text, and never copy it either.
+	if err == nil && text.InToolbar {
 		return ""
 	}
 	// Only a selection counts. An element with nothing selected reports its
 	// whole value instead, which while the user types is just the text in the
 	// box: translating that would fire on every keystroke.
-	if text.WholeValue {
+	if err == nil && !text.WholeValue && strings.TrimSpace(text.Value) != "" {
+		return text.Value
+	}
+	return m.copySelection(app.PID)
+}
+
+// copySelection copies the app's selection and puts back what the clipboard
+// held before, so reading a selection never costs the reader what they had
+// copied. On macOS the native module keeps and restores the clipboard itself;
+// elsewhere the app's keeper does, and only after a copy that copied
+// something: writing the old contents again after nothing was copied would
+// be one more entry in a clipboard history app, and could bury what another
+// tool wrote meanwhile.
+func (m *monitor) copySelection(pid int) string {
+	clipboardMu.Lock()
+	defer clipboardMu.Unlock()
+	restore := func() {}
+	if m.app != nil {
+		restore = m.app.keepClipboard()
+	}
+	copied, err := m.desktop.CopySelection(pid)
+	if err != nil {
 		return ""
 	}
-	return text.Value
+	restore()
+	return copied
 }
 
 // currentURL reads the document URL of the frontmost window, which browsers

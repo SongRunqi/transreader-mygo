@@ -811,8 +811,8 @@ impl System for WinDesktop {
             .any(pressed)
     }
 
-    fn screenshot_active(&self) -> bool {
-        // The Snipping Tool's overlay is not told apart yet.
+    fn capture_overlay(&self) -> bool {
+        // Capture tools' overlays are not told apart yet.
         false
     }
 

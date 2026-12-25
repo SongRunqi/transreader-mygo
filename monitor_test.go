@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -126,7 +127,7 @@ func (f *fakeDesktop) CopySelection(pid int) (string, error) {
 func (f *fakeDesktop) Trusted(desktop.Permission) bool  { return true }
 func (f *fakeDesktop) FocusedApp() (desktop.App, error) { return f.app, nil }
 func (f *fakeDesktop) MouseDown() bool                  { return f.mouseDown }
-func (f *fakeDesktop) ScreenshotActive() bool           { return f.screenshot }
+func (f *fakeDesktop) CaptureOverlay() bool             { return f.screenshot }
 func (f *fakeDesktop) DocumentURL(int) string           { return "" }
 func (f *fakeDesktop) RunningApps() ([]desktop.App, error) {
 	return f.runningApps, nil
@@ -154,7 +155,7 @@ func TestReadSelectionReturnsSelection(t *testing.T) {
 	m := &monitor{desktop: sys}
 	sel := fakeTarget{text: desktop.Text{Value: "presence", Role: "AXWebArea"}}
 
-	if got := m.readSelection(sel); got != "presence" {
+	if got := m.readSelection(desktop.App{PID: 1}, sel); got != "presence" {
 		t.Errorf("selection = %q, want presence", got)
 	}
 	if sys.calls != 0 {
@@ -162,19 +163,61 @@ func TestReadSelectionReturnsSelection(t *testing.T) {
 	}
 }
 
-// TestReadSelectionNeverCopies reads nothing, and presses no Cmd+C, when the
-// element reports its whole value rather than a selection, as web views and
-// Electron apps do: a copy would be an entry in every clipboard history app.
-func TestReadSelectionNeverCopies(t *testing.T) {
+// TestReadSelectionCopiesWholeValue copies when the element reports its whole
+// value rather than a selection, as web views and Electron apps can.
+func TestReadSelectionCopiesWholeValue(t *testing.T) {
 	sys := &fakeDesktop{copied: "word"}
 	m := &monitor{desktop: sys}
 	input := fakeTarget{text: desktop.Text{Value: "a long input", WholeValue: true, Role: "AXTextField"}}
 
-	if got := m.readSelection(input); got != "" {
-		t.Errorf("selection = %q, want none", got)
+	if got := m.readSelection(desktop.App{PID: 1}, input); got != "word" {
+		t.Errorf("copied = %q, want word", got)
 	}
-	if sys.calls != 0 {
-		t.Errorf("copied %d times, want 0", sys.calls)
+	if sys.calls != 1 {
+		t.Errorf("copied %d times, want 1", sys.calls)
+	}
+}
+
+// TestCopyPutsTheClipboardBack keeps the monitor's copy from costing the
+// reader what they had copied: the clipboard is saved before the copy and put
+// back after it.
+func TestCopyPutsTheClipboardBack(t *testing.T) {
+	a := newApp(config.Load())
+	var steps []string
+	a.clipKeeper = func() func() {
+		steps = append(steps, "save")
+		return func() { steps = append(steps, "restore") }
+	}
+	sys := &fakeDesktop{copied: "word", onCopy: func() { steps = append(steps, "copy") }}
+	m := newMonitor(a, sys)
+
+	if got := m.copySelection(1); got != "word" {
+		t.Fatalf("copied = %q", got)
+	}
+	if strings.Join(steps, " ") != "save copy restore" {
+		t.Errorf("steps = %q, want save copy restore", steps)
+	}
+}
+
+// TestFailedCopyLeavesTheClipboard keeps a copy that copied nothing from
+// writing the clipboard at all: putting the old contents back would be one
+// more entry in a clipboard history app, and could bury what another tool
+// wrote meanwhile.
+func TestFailedCopyLeavesTheClipboard(t *testing.T) {
+	a := newApp(config.Load())
+	var steps []string
+	a.clipKeeper = func() func() {
+		steps = append(steps, "save")
+		return func() { steps = append(steps, "restore") }
+	}
+	sys := &fakeDesktop{copyErr: desktop.ErrNoCopy}
+	m := newMonitor(a, sys)
+
+	if got := m.copySelection(1); got != "" {
+		t.Fatalf("copied = %q, want nothing", got)
+	}
+	if strings.Join(steps, " ") != "save" {
+		t.Errorf("steps = %q, want only save", steps)
 	}
 }
 
@@ -185,7 +228,7 @@ func TestReadSelectionIgnoresToolbar(t *testing.T) {
 	m := &monitor{desktop: sys}
 	bar := fakeTarget{text: desktop.Text{Value: "example.com", Role: "AXTextField", InToolbar: true}}
 
-	if got := m.readSelection(bar); got != "" {
+	if got := m.readSelection(desktop.App{PID: 1}, bar); got != "" {
 		t.Errorf("address bar = %q, want no selection", got)
 	}
 	if sys.calls != 0 {
@@ -194,7 +237,7 @@ func TestReadSelectionIgnoresToolbar(t *testing.T) {
 }
 
 // TestScreenshotDragIsNoSelection keeps the drag that draws a screenshot's
-// region from being read as a selection: the screenshot is on its way to the
+// or an OCR tool's region from being read as a selection: the screenshot is on its way to the
 // clipboard, and a Cmd+C then would race it.
 func TestScreenshotDragIsNoSelection(t *testing.T) {
 	sys := &fakeDesktop{screenshot: true}
@@ -408,16 +451,55 @@ func TestClipboardAnswersAtThePointer(t *testing.T) {
 
 // TestReadSelectionTakesGluedTextAsItIs keeps a web page's selection as the
 // accessibility API reads it, even where a heading runs into the line under
-// it: the selection is never copied to recover the line break.
+// it: a selection that was read is never copied again.
 func TestReadSelectionTakesGluedTextAsItIs(t *testing.T) {
 	sys := &fakeDesktop{copied: "The basics\nGet done ahead of Claude."}
 	m := &monitor{desktop: sys}
 	web := fakeTarget{text: desktop.Text{Value: "The basicsGet done ahead of Claude.", Role: "AXWebArea"}}
 
-	if got := m.readSelection(web); got != "The basicsGet done ahead of Claude." {
+	if got := m.readSelection(desktop.App{PID: 1}, web); got != "The basicsGet done ahead of Claude." {
 		t.Errorf("selection = %q", got)
 	}
 	if sys.calls != 0 {
 		t.Errorf("copied %d times, want 0", sys.calls)
+	}
+}
+
+// countingDesktop records how many copies run at the same time.
+type countingDesktop struct {
+	fakeDesktop
+	now, most atomic.Int32
+}
+
+func (c *countingDesktop) CopySelection(int) (string, error) {
+	n := c.now.Add(1)
+	for {
+		m := c.most.Load()
+		if n <= m || c.most.CompareAndSwap(m, n) {
+			break
+		}
+	}
+	time.Sleep(5 * time.Millisecond)
+	c.now.Add(-1)
+	return "copied", nil
+}
+
+// TestCopiesNeverOverlap checks that selections read at the same moment
+// copy one after another: a copy and the clipboard's restore running on two
+// threads at once crashed the app.
+func TestCopiesNeverOverlap(t *testing.T) {
+	sys := &countingDesktop{}
+	m := &monitor{desktop: sys}
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			m.copySelection(1)
+		}()
+	}
+	wg.Wait()
+	if got := sys.most.Load(); got != 1 {
+		t.Errorf("%d copies ran at once, want 1", got)
 	}
 }
