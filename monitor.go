@@ -7,7 +7,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode"
 
 	"github.com/egoist/mygo"
 
@@ -309,11 +308,12 @@ func (m *monitor) handle(g selectionGesture) {
 		return
 	}
 
+	// The selection is read through the accessibility API only, never with
+	// Cmd+C: a copy is an entry in every clipboard history app, and racing
+	// the clipboard has cost readers a screenshot that was landing.
 	var text string
 	if target, err := m.desktop.FocusedTarget(app.PID); err == nil {
-		text = m.readSelection(app, target)
-	} else {
-		text = m.copySelection(app.PID)
+		text = m.readSelection(target)
 	}
 	text = strings.TrimSpace(text)
 	if text == "" {
@@ -364,87 +364,26 @@ func (m *monitor) handle(g selectionGesture) {
 	}
 }
 
-// readSelection reads the focused element's selection, falling back to a
-// copy, as the Python version did.
-func (m *monitor) readSelection(app desktop.App, target desktop.Target) string {
+// readSelection reads the focused element's selection. Apps whose element
+// answers with no selection, as web views and Electron apps often do, give
+// nothing: the selection is not copied instead.
+func (m *monitor) readSelection(target desktop.Target) string {
 	text, err := target.Text()
+	if err != nil {
+		return ""
+	}
 	// A toolbar holds the app's own chrome, as a browser's address bar does:
-	// never translate its text, and never copy it either.
-	if err == nil && text.InToolbar {
+	// never translate its text.
+	if text.InToolbar {
 		return ""
 	}
 	// Only a selection counts. An element with nothing selected reports its
 	// whole value instead, which while the user types is just the text in the
 	// box: translating that would fire on every keystroke.
-	if err == nil && !text.WholeValue && strings.TrimSpace(text.Value) != "" {
-		// Browsers can report a selection over a heading and the paragraph
-		// under it as one run with nothing between them ("The basicsGet
-		// done…"). Where the text looks glued, the copy keeps the line
-		// break; it is used only when it is the same text otherwise.
-		if looksGlued(text.Value) && !nativeTextRole(text.Role) {
-			if copied := m.copySelection(app.PID); sameLetters(copied, text.Value) {
-				return copied
-			}
-		}
-		return text.Value
-	}
-	// Web views and Electron apps answer at app level only: copy instead.
-	return m.copySelection(app.PID)
-}
-
-// gluedRe finds a lower-case word running into a capitalised one, or a full
-// stop running into the next sentence: what two blocks of a page look like
-// when their text is joined with nothing between them.
-var gluedRe = regexp.MustCompile(`\p{Ll}\p{Lu}\p{Ll}|[.!?:]\p{Lu}\p{Ll}`)
-
-// looksGlued reports whether a selection of more than one word may be two
-// blocks run together. A single word such as JavaScript is left alone.
-func looksGlued(s string) bool {
-	return strings.ContainsAny(strings.TrimSpace(s), " \t\n") && gluedRe.MatchString(s)
-}
-
-// nativeTextRole reports whether the role is a native text control, whose
-// selected text keeps its own line breaks.
-func nativeTextRole(role string) bool {
-	switch role {
-	case "AXTextField", "AXTextArea", "AXComboBox", "AXSearchField":
-		return true
-	}
-	return false
-}
-
-// sameLetters reports whether a and b are the same text apart from spacing
-// and line breaks.
-func sameLetters(a, b string) bool {
-	strip := func(s string) string {
-		return strings.Map(func(r rune) rune {
-			if unicode.IsSpace(r) {
-				return -1
-			}
-			return r
-		}, s)
-	}
-	return strings.TrimSpace(a) != "" && strip(a) == strip(b)
-}
-
-// copySelection copies the app's selection with Cmd+C and puts back what the
-// clipboard held before, so reading a selection never costs the reader what
-// they had copied. A copy that copied nothing puts nothing back: writing the
-// old contents again would be one more entry in a clipboard history app, and
-// could bury a screenshot that landed meanwhile.
-func (m *monitor) copySelection(pid int) string {
-	clipboardMu.Lock()
-	defer clipboardMu.Unlock()
-	restore := func() {}
-	if m.app != nil {
-		restore = m.app.keepClipboard()
-	}
-	copied, err := m.desktop.CopySelection(pid)
-	if err != nil {
+	if text.WholeValue {
 		return ""
 	}
-	restore()
-	return copied
+	return text.Value
 }
 
 // currentURL reads the document URL of the frontmost window, which browsers
