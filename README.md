@@ -169,17 +169,22 @@ capability；不兼容的 skill 不会装上。默认复用 App 更新密钥签�
 ## 发布与自动更新
 
 应用内置 MyGo updater（`plugins/updater/native`，界面用原生 UI 绘制），从 GitHub
-Releases 检查更新。推送与 `mygo.json` 中 `version` 一致的 tag 即可发布：
+Releases 检查更新。发版只需把新版本号提交到 main：
 
 ```bash
-# 先修改 mygo.json 的 version，并在 CHANGELOG.md 加上同名 ## 章节
-git tag v0.1.0
-git push origin v0.1.0
+# 修改 mygo.json 的 version，并在 CHANGELOG.md 加上同名 ## 章节，一起提交到 main
+git commit -am "Release 0.1.0"
+git push origin main
 ```
+
+main 上的版本号还没有对应的 `v<version>` tag 时，`.github/workflows/release.yml`
+会自动发版；版本号已有 tag 的推送什么也不做。自动发版没跑成时，也可以自己推
+`v<version>` tag，或在 Actions 页手动运行 Release（发 main 上的版本，已有 tag 就沿用）。
 
 `.github/workflows/release.yml` 会：
 
-1. 校验 tag、`mygo.json` 版本和 `CHANGELOG.md` 章节一致；
+1. 校验 `mygo.json` 版本和 `CHANGELOG.md` 章节一致（自己推 tag 时也校验 tag），
+   需要时在该提交上建 `v<version>` tag；
 2. 创建 draft release；
 3. 在 macOS runner 上导入 Developer ID 证书和公证凭据，构建 `darwin/universal` 应用，
    签名、公证，并把票据装订到 app 和 DMG；
@@ -235,7 +240,7 @@ gh secret set MYGO_UPDATER_PRIVATE_KEY < ~/Library/Application\ Support/mygo/upd
 | `modules/desktop/` | 原生模块：`desktop.go` 是接口；`swift/` 是 macOS 实现（辅助功能、模拟按键、Vision OCR、截屏）；`rust/src/win/` 是 Windows 实现（UI Automation、SendInput、剪贴板、框选截图、Windows OCR） |
 | `platform_other.go` / `platform_windows.go` | 两个平台在 Go 这边的差别：默认快捷键与写法、权限设置、只属于 macOS 的菜单项、顶栏留白 |
 | `audio_*.go` / `console_*.go` | 按平台播放发音；Windows 上命令行工具接上终端输出 |
-| `.github/workflows/release.yml` | tag 触发的 macOS 签名、公证、打包，Windows 安装包构建，以及自动更新发布 |
+| `.github/workflows/release.yml` | main 上版本号变化（或推 tag）触发的 macOS 签名、公证、打包，Windows 安装包构建，以及自动更新发布 |
 | `.github/workflows/windows.yml` | PR 与 main 上的 Windows 构建检查 |
 | `CHANGELOG.md` | 版本更新说明，发布时写入更新清单 |
 
