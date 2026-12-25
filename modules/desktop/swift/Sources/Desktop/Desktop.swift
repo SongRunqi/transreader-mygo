@@ -182,6 +182,7 @@ final class MacDesktop: System {
         guard pid > 0 else { throw DesktopError.noTarget }
         let appEl = AXUIElementCreateApplication(pid_t(pid))
         AXUIElementSetMessagingTimeout(appEl, 3.0)
+        Self.enableManualAccessibility(appEl, pid: pid_t(pid))
 
         // Three tries with a short pause: the app may still be handling the
         // key press that asked for this.
@@ -210,6 +211,22 @@ final class MacDesktop: System {
         return AXTarget(element: appEl)
     }
 
+    private static let manualLock = NSLock()
+    private static var manualAccessibility = Set<pid_t>()
+
+    /// enableManualAccessibility asks an Electron app to build its
+    /// accessibility tree, as its documentation says assistive apps may: an
+    /// Electron app answers with no selection until it does. Other apps
+    /// ignore the attribute. It is set once per process; the tree may take a
+    /// moment, so the first read can still come back empty.
+    private static func enableManualAccessibility(_ app: AXUIElement, pid: pid_t) {
+        manualLock.lock()
+        let first = manualAccessibility.insert(pid).inserted
+        manualLock.unlock()
+        guard first else { return }
+        _ = AXUIElementSetAttributeValue(app, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+    }
+
     private static func focusedElement(of element: AXUIElement) -> AXUIElement? {
         var value: CFTypeRef?
         guard AXUIElementCopyAttributeValue(
@@ -220,20 +237,124 @@ final class MacDesktop: System {
 
     // MARK: Simulated input
 
+    /// copySelection copies the app's selection and reads the text it
+    /// copied, then puts back what the clipboard held, every item with every
+    /// type. It presses the app's own Copy menu item, which says when nothing
+    /// is selected: then nothing is copied and the clipboard is not touched.
+    /// Only an app with no Copy item gets Cmd+C.
+    ///
+    /// Clipboard history apps record every change of the clipboard, and other
+    /// tools (screenshots, OCR) write it too, so the copy is careful:
+    ///   - nothing is written back when the copy copied nothing;
+    ///   - nothing is written back when anything else wrote the clipboard
+    ///     after the copy: that is newer than what was saved, and putting
+    ///     the old contents back would bury it under them;
+    ///   - the wait is short, which leaves another tool little time to write
+    ///     in between, and lets a history app that looks every half second
+    ///     miss the copy altogether;
+    ///   - what is written back carries nspasteboard.org's transient mark,
+    ///     which history apps that follow the convention leave out.
     func copySelection(pid: Int) throws -> String {
-        let pasteboard = NSPasteboard.general
-        let before = pasteboard.changeCount
-        postKey(8, flags: .maskCommand) // C, kVK_ANSI_C
-        // Wait for the copy to land: the app may take a moment.
-        let deadline = Date().addingTimeInterval(1.5)
-        while Date() < deadline {
-            if pasteboard.changeCount != before {
-                let text = pasteboard.string(forType: .string) ?? ""
-                if !text.isEmpty { return text }
-            }
-            usleep(30_000)
+        let menuCopy = Self.copyMenuItem(pid: pid)
+        if let menuCopy, !menuCopy.enabled {
+            // Copy is greyed out: the app has nothing selected.
+            throw DesktopError.noCopy
         }
+        let pasteboard = NSPasteboard.general
+        var saved = PasteboardSnapshot(pasteboard)
+        var base = pasteboard.changeCount
+        if let menuCopy {
+            _ = AXUIElementPerformAction(menuCopy.element, kAXPressAction as CFString)
+        } else {
+            postKey(8, flags: .maskCommand) // C, kVK_ANSI_C
+        }
+        // Most apps answer within a tenth of a second; Safari takes longest.
+        let deadline = Date().addingTimeInterval(0.5)
+        var emptied = -1
+        while Date() < deadline {
+            let count = pasteboard.changeCount
+            if count != base {
+                if let text = pasteboard.string(forType: .string), !text.isEmpty {
+                    if let saved, pasteboard.changeCount == count {
+                        saved.restore(to: pasteboard)
+                    }
+                    return text
+                }
+                if Self.holdsContent(pasteboard) {
+                    // Something without text landed before the copy did,
+                    // such as a screenshot: it is what the clipboard holds
+                    // now, and what goes back once the text has been read.
+                    saved = PasteboardSnapshot(pasteboard)
+                    base = saved?.changeCount ?? count
+                    emptied = -1
+                } else {
+                    emptied = count
+                }
+            }
+            usleep(10_000)
+        }
+        // Some apps answer a copy of nothing by emptying the clipboard: what
+        // was there goes back, unless something wrote since.
+        if emptied >= 0, pasteboard.changeCount == emptied, !Self.holdsContent(pasteboard),
+           let saved {
+            saved.restore(to: pasteboard)
+        }
+        // Otherwise whatever changed the clipboard, if anything did, stays.
         throw DesktopError.noCopy
+    }
+
+    /// copyMenuItem finds the app's Copy menu item: the item whose shortcut
+    /// is Cmd+C, in the first menus of its menu bar, with whether it is
+    /// enabled.
+    private static func copyMenuItem(pid: Int) -> (element: AXUIElement, enabled: Bool)? {
+        guard pid > 0 else { return nil }
+        let app = AXUIElementCreateApplication(pid_t(pid))
+        AXUIElementSetMessagingTimeout(app, 1.0)
+        guard let bar = element(app, kAXMenuBarAttribute as String) else { return nil }
+        // Edit is among the first menus in every app that has one.
+        for top in children(bar).prefix(8) {
+            for menu in children(top) {
+                for item in children(menu) {
+                    guard AXTarget.string(item, kAXMenuItemCmdCharAttribute as String)?.uppercased() == "C",
+                          number(item, kAXMenuItemCmdModifiersAttribute as String) == 0
+                    else { continue }
+                    let enabled = number(item, kAXEnabledAttribute as String).map { $0 != 0 } ?? true
+                    return (item, enabled)
+                }
+            }
+        }
+        return nil
+    }
+
+    private static func element(_ el: AXUIElement, _ name: String) -> AXUIElement? {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(el, name as CFString, &value) == .success,
+              let value, CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
+        return (value as! AXUIElement)
+    }
+
+    private static func children(_ el: AXUIElement) -> [AXUIElement] {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(el, kAXChildrenAttribute as CFString, &value) == .success,
+              let list = value as? [AXUIElement] else { return [] }
+        return list
+    }
+
+    private static func number(_ el: AXUIElement, _ name: String) -> Int? {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(el, name as CFString, &value) == .success,
+              let value else { return nil }
+        if let n = value as? NSNumber { return n.intValue }
+        return nil
+    }
+
+    /// holdsContent reports whether the pasteboard holds an item with a type
+    /// of its own, rather than being empty halfway through a write.
+    private static func holdsContent(_ pasteboard: NSPasteboard) -> Bool {
+        for item in pasteboard.pasteboardItems ?? [] where !item.types.isEmpty {
+            return true
+        }
+        return false
     }
 
     func typeText(pid: Int, text: String) throws {
@@ -261,12 +382,27 @@ final class MacDesktop: System {
         }
     }
 
+    /// pasteText puts text on the clipboard, presses Cmd+V and, once the app
+    /// has had time to read it, puts back what the clipboard held. The text
+    /// and what goes back both carry the transient mark, so a clipboard
+    /// history app that follows the convention records neither.
     func pasteText(pid: Int, text: String) throws {
         let pasteboard = NSPasteboard.general
+        let saved = PasteboardSnapshot(pasteboard)
         pasteboard.clearContents()
-        pasteboard.setString(text, forType: .string)
+        let item = NSPasteboardItem()
+        item.setString(text, forType: .string)
+        item.setData(Data(), forType: .transient)
+        pasteboard.writeObjects([item])
+        let ours = pasteboard.changeCount
         usleep(20_000)
         postKey(9, flags: .maskCommand) // V, kVK_ANSI_V
+        // The app reads the clipboard when it handles Cmd+V, a moment after
+        // it is sent.
+        usleep(600_000)
+        if let saved, pasteboard.changeCount == ours {
+            saved.restore(to: pasteboard)
+        }
     }
 
     func selectAll(pid: Int) throws {
@@ -316,6 +452,48 @@ final class MacDesktop: System {
         let flags = CGEventSource.flagsState(.combinedSessionState)
         return flags.contains(.maskControl) || flags.contains(.maskAlternate)
             || flags.contains(.maskShift) || flags.contains(.maskCommand)
+    }
+
+    /// captureOverlay reports whether the pointer is over a capture tool's
+    /// overlay rather than the app in front: the crosshair of the system's
+    /// screenshot, an OCR or screenshot app's region picker, or any window of
+    /// another app floating above the others. A drag there draws a region; it
+    /// selects no text, and the tool is about to write the clipboard.
+    func captureOverlay() -> Bool {
+        guard let event = CGEvent(source: nil) else { return false }
+        let point = event.location
+        guard let windows = CGWindowListCopyWindowInfo(
+            [.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]
+        else { return false }
+        let front = NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0
+        let me = ProcessInfo.processInfo.processIdentifier
+        // The list runs from the front window back: the first one under the
+        // pointer is the one the press lands on.
+        for info in windows {
+            guard let bounds = info[kCGWindowBounds as String] as? [String: Any],
+                  let rect = CGRect(dictionaryRepresentation: bounds as CFDictionary),
+                  rect.contains(point) else { continue }
+            if let alpha = info[kCGWindowAlpha as String] as? Double, alpha <= 0 { continue }
+            let pid = pid_t(info[kCGWindowOwnerPID as String] as? Int ?? 0)
+            if pid == me { return false } // the bar and the card see to themselves
+            let layer = info[kCGWindowLayer as String] as? Int ?? 0
+            let owner = info[kCGWindowOwnerName as String] as? String ?? ""
+            if owner == "screencapture" || owner == "screencaptureui"
+                || NSRunningApplication(processIdentifier: pid)?.bundleIdentifier == "com.apple.screencaptureui" {
+                return true
+            }
+            // An ordinary window, even another app's: a press there brings
+            // that app to the front and may select its text.
+            if layer == 0 { return false }
+            // Above the ordinary windows: an overlay unless it is the front
+            // app's own panel; a window as big as a display is an overlay
+            // whoever owns it, since region pickers cover the screen.
+            if pid != front { return true }
+            return NSScreen.screens.contains { screen in
+                rect.width >= screen.frame.width * 0.9 && rect.height >= screen.frame.height * 0.9
+            }
+        }
+        return false
     }
 
     // MARK: The screen
@@ -388,6 +566,63 @@ final class MacDesktop: System {
     }
 }
 
+// MARK: - Pasteboard
+
+extension NSPasteboard.PasteboardType {
+    /// transient is nspasteboard.org's mark of contents put on the clipboard
+    /// for a moment, which clipboard history apps leave out of their list.
+    static let transient = NSPasteboard.PasteboardType("org.nspasteboard.TransientType")
+}
+
+/// PasteboardSnapshot is what the pasteboard held, read out in full: every
+/// item with the data of every type it offers, so writing it back gives the
+/// clipboard the same contents, images and files included.
+struct PasteboardSnapshot {
+    /// limit is the most the snapshot reads; a bigger clipboard is not saved,
+    /// and so not written back either.
+    static let limit = 64 << 20
+
+    let changeCount: Int
+    private let items: [[(NSPasteboard.PasteboardType, Data)]]
+
+    init?(_ pasteboard: NSPasteboard) {
+        let count = pasteboard.changeCount
+        var total = 0
+        var items: [[(NSPasteboard.PasteboardType, Data)]] = []
+        for item in pasteboard.pasteboardItems ?? [] {
+            var reps: [(NSPasteboard.PasteboardType, Data)] = []
+            for type in item.types {
+                guard let data = item.data(forType: type) else { continue }
+                total += data.count
+                if total > Self.limit { return nil }
+                reps.append((type, data))
+            }
+            if !reps.isEmpty { items.append(reps) }
+        }
+        // Contents that changed while being read are no snapshot.
+        guard pasteboard.changeCount == count else { return nil }
+        self.changeCount = count
+        self.items = items
+    }
+
+    /// restore writes the saved contents back, marked transient.
+    func restore(to pasteboard: NSPasteboard) {
+        pasteboard.clearContents()
+        guard !items.isEmpty else { return }
+        let objects = items.map { reps -> NSPasteboardItem in
+            let item = NSPasteboardItem()
+            for (type, data) in reps {
+                item.setData(data, forType: type)
+            }
+            if !reps.contains(where: { $0.0 == .transient }) {
+                item.setData(Data(), forType: .transient)
+            }
+            return item
+        }
+        pasteboard.writeObjects(objects)
+    }
+}
+
 // MARK: - Target
 
 final class AXTarget: Target {
@@ -408,11 +643,32 @@ final class AXTarget: Target {
            !selected.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return Text(value: selected, wholeValue: false, role: role, inToolbar: toolbar)
         }
+        // Web views (Safari, Chrome) may give the selection only as a range
+        // of text markers.
+        if let selected = markerSelection(),
+           !selected.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return Text(value: selected, wholeValue: false, role: role, inToolbar: toolbar)
+        }
         if let value = Self.string(element, "AXValue"),
            !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return Text(value: value, wholeValue: true, role: role, inToolbar: toolbar)
         }
         throw DesktopError.noTarget
+    }
+
+    /// markerSelection reads the selection through its text marker range.
+    private func markerSelection() -> String? {
+        var range: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(
+            element, "AXSelectedTextMarkerRange" as CFString, &range) == .success,
+            let range else { return nil }
+        var value: CFTypeRef?
+        guard AXUIElementCopyParameterizedAttributeValue(
+            element, "AXStringForTextMarkerRange" as CFString, range, &value) == .success,
+            let value else { return nil }
+        if let text = value as? String { return text }
+        if let attributed = value as? NSAttributedString { return attributed.string }
+        return nil
     }
 
     /// inToolbar reports whether the element sits inside a toolbar, as a

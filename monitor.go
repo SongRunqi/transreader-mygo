@@ -7,7 +7,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode"
 
 	"github.com/egoist/mygo"
 
@@ -50,6 +49,11 @@ type monitor struct {
 	lastDecision string
 	lastLogged   string
 	downOnBar    bool // the button went down over the selection bar or the card
+	// downInShot is a press on a capture tool's overlay (a screenshot's
+	// crosshair, an OCR app's region picker): the drag that follows draws a
+	// region, and the tool is about to write the clipboard, which a copy
+	// must not race.
+	downInShot bool
 	// downPt is where the pointer pressed, to tell a drag from a click.
 	downPt    mygo.Point
 	downKnown bool
@@ -213,9 +217,11 @@ func (m *monitor) watchMouse(down bool, now time.Time, running bool) (selectionG
 			onBar = m.app.barPressed()
 		}
 		pt, known := m.pointerAt()
+		shot := running && m.desktop.CaptureOverlay()
 		m.mu.Lock()
 		m.downAt = now
 		m.downOnBar = onBar
+		m.downInShot = shot
 		m.downPt, m.downKnown = pt, known
 		m.mu.Unlock()
 	case !down && wasDown:
@@ -224,9 +230,14 @@ func (m *monitor) watchMouse(down bool, now time.Time, running bool) (selectionG
 		rapid := !m.lastUp.IsZero() && now.Sub(m.lastUp) < 500*time.Millisecond
 		m.lastUp = now
 		onBar := m.downOnBar
+		shot := m.downInShot
 		downPt, downKnown := m.downPt, m.downKnown
 		m.mu.Unlock()
 		if !running {
+			return selectionGesture{}, false
+		}
+		if shot {
+			m.note("", "", "在截图或 OCR 的框选上，不读取")
 			return selectionGesture{}, false
 		}
 		at, known := m.pointerAt()
@@ -298,6 +309,7 @@ func (m *monitor) handle(g selectionGesture) {
 		return
 	}
 
+	// The accessibility API first; a copy only where it reads nothing.
 	var text string
 	if target, err := m.desktop.FocusedTarget(app.PID); err == nil {
 		text = m.readSelection(app, target)
@@ -353,8 +365,9 @@ func (m *monitor) handle(g selectionGesture) {
 	}
 }
 
-// readSelection reads the focused element's selection, falling back to a
-// copy, as the Python version did.
+// readSelection reads the focused element's selection, and copies it only
+// where the accessibility API gives none, as some web views and Electron
+// apps do.
 func (m *monitor) readSelection(app desktop.App, target desktop.Target) string {
 	text, err := target.Text()
 	// A toolbar holds the app's own chrome, as a browser's address bar does:
@@ -366,69 +379,30 @@ func (m *monitor) readSelection(app desktop.App, target desktop.Target) string {
 	// whole value instead, which while the user types is just the text in the
 	// box: translating that would fire on every keystroke.
 	if err == nil && !text.WholeValue && strings.TrimSpace(text.Value) != "" {
-		// Browsers can report a selection over a heading and the paragraph
-		// under it as one run with nothing between them ("The basicsGet
-		// done…"). Where the text looks glued, the copy keeps the line
-		// break; it is used only when it is the same text otherwise.
-		if looksGlued(text.Value) && !nativeTextRole(text.Role) {
-			if copied := m.copySelection(app.PID); sameLetters(copied, text.Value) {
-				return copied
-			}
-		}
 		return text.Value
 	}
-	// Web views and Electron apps answer at app level only: copy instead.
 	return m.copySelection(app.PID)
 }
 
-// gluedRe finds a lower-case word running into a capitalised one, or a full
-// stop running into the next sentence: what two blocks of a page look like
-// when their text is joined with nothing between them.
-var gluedRe = regexp.MustCompile(`\p{Ll}\p{Lu}\p{Ll}|[.!?:]\p{Lu}\p{Ll}`)
-
-// looksGlued reports whether a selection of more than one word may be two
-// blocks run together. A single word such as JavaScript is left alone.
-func looksGlued(s string) bool {
-	return strings.ContainsAny(strings.TrimSpace(s), " \t\n") && gluedRe.MatchString(s)
-}
-
-// nativeTextRole reports whether the role is a native text control, whose
-// selected text keeps its own line breaks.
-func nativeTextRole(role string) bool {
-	switch role {
-	case "AXTextField", "AXTextArea", "AXComboBox", "AXSearchField":
-		return true
-	}
-	return false
-}
-
-// sameLetters reports whether a and b are the same text apart from spacing
-// and line breaks.
-func sameLetters(a, b string) bool {
-	strip := func(s string) string {
-		return strings.Map(func(r rune) rune {
-			if unicode.IsSpace(r) {
-				return -1
-			}
-			return r
-		}, s)
-	}
-	return strings.TrimSpace(a) != "" && strip(a) == strip(b)
-}
-
-// copySelection copies the app's selection with Cmd+C and puts back what the
-// clipboard held before, so reading a selection never costs the reader what
-// they had copied.
+// copySelection copies the app's selection and puts back what the clipboard
+// held before, so reading a selection never costs the reader what they had
+// copied. On macOS the native module keeps and restores the clipboard itself;
+// elsewhere the app's keeper does, and only after a copy that copied
+// something: writing the old contents again after nothing was copied would
+// be one more entry in a clipboard history app, and could bury what another
+// tool wrote meanwhile.
 func (m *monitor) copySelection(pid int) string {
 	clipboardMu.Lock()
 	defer clipboardMu.Unlock()
+	restore := func() {}
 	if m.app != nil {
-		defer m.app.keepClipboard()()
+		restore = m.app.keepClipboard()
 	}
 	copied, err := m.desktop.CopySelection(pid)
 	if err != nil {
 		return ""
 	}
+	restore()
 	return copied
 }
 

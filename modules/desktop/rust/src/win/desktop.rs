@@ -811,6 +811,11 @@ impl System for WinDesktop {
             .any(pressed)
     }
 
+    fn capture_overlay(&self) -> bool {
+        // Capture tools' overlays are not told apart yet.
+        false
+    }
+
     fn ocr_image(&self, path: String) -> Result<String, Error> {
         com();
         super::ocr::recognize(&path)

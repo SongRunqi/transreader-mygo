@@ -104,6 +104,8 @@ type fakeDesktop struct {
 	text         desktop.Text
 	textErr      error
 	mouseDown    bool
+	screenshot   bool
+	copyErr      error
 	runningApps  []desktop.App
 	browserPages []desktop.BrowserPage
 	browserErr   error
@@ -116,12 +118,16 @@ func (f *fakeDesktop) CopySelection(pid int) (string, error) {
 	if f.onCopy != nil {
 		f.onCopy()
 	}
+	if f.copyErr != nil {
+		return "", f.copyErr
+	}
 	return f.copied, nil
 }
 
 func (f *fakeDesktop) Trusted(desktop.Permission) bool  { return true }
 func (f *fakeDesktop) FocusedApp() (desktop.App, error) { return f.app, nil }
 func (f *fakeDesktop) MouseDown() bool                  { return f.mouseDown }
+func (f *fakeDesktop) CaptureOverlay() bool             { return f.screenshot }
 func (f *fakeDesktop) DocumentURL(int) string           { return "" }
 func (f *fakeDesktop) RunningApps() ([]desktop.App, error) {
 	return f.runningApps, nil
@@ -158,7 +164,7 @@ func TestReadSelectionReturnsSelection(t *testing.T) {
 }
 
 // TestReadSelectionCopiesWholeValue copies when the element reports its whole
-// value rather than a selection, as web views and Electron apps do.
+// value rather than a selection, as web views and Electron apps can.
 func TestReadSelectionCopiesWholeValue(t *testing.T) {
 	sys := &fakeDesktop{copied: "word"}
 	m := &monitor{desktop: sys}
@@ -172,8 +178,51 @@ func TestReadSelectionCopiesWholeValue(t *testing.T) {
 	}
 }
 
+// TestCopyPutsTheClipboardBack keeps the monitor's copy from costing the
+// reader what they had copied: the clipboard is saved before the copy and put
+// back after it.
+func TestCopyPutsTheClipboardBack(t *testing.T) {
+	a := newApp(config.Load())
+	var steps []string
+	a.clipKeeper = func() func() {
+		steps = append(steps, "save")
+		return func() { steps = append(steps, "restore") }
+	}
+	sys := &fakeDesktop{copied: "word", onCopy: func() { steps = append(steps, "copy") }}
+	m := newMonitor(a, sys)
+
+	if got := m.copySelection(1); got != "word" {
+		t.Fatalf("copied = %q", got)
+	}
+	if strings.Join(steps, " ") != "save copy restore" {
+		t.Errorf("steps = %q, want save copy restore", steps)
+	}
+}
+
+// TestFailedCopyLeavesTheClipboard keeps a copy that copied nothing from
+// writing the clipboard at all: putting the old contents back would be one
+// more entry in a clipboard history app, and could bury what another tool
+// wrote meanwhile.
+func TestFailedCopyLeavesTheClipboard(t *testing.T) {
+	a := newApp(config.Load())
+	var steps []string
+	a.clipKeeper = func() func() {
+		steps = append(steps, "save")
+		return func() { steps = append(steps, "restore") }
+	}
+	sys := &fakeDesktop{copyErr: desktop.ErrNoCopy}
+	m := newMonitor(a, sys)
+
+	if got := m.copySelection(1); got != "" {
+		t.Fatalf("copied = %q, want nothing", got)
+	}
+	if strings.Join(steps, " ") != "save" {
+		t.Errorf("steps = %q, want only save", steps)
+	}
+}
+
 // TestReadSelectionIgnoresToolbar keeps a browser's address bar out of the
-// monitor: its text is the app's chrome, and copying there would be wrong too.
+// monitor: its text is the app's chrome.
 func TestReadSelectionIgnoresToolbar(t *testing.T) {
 	sys := &fakeDesktop{copied: "example.com"}
 	m := &monitor{desktop: sys}
@@ -187,25 +236,23 @@ func TestReadSelectionIgnoresToolbar(t *testing.T) {
 	}
 }
 
-// TestCopyPutsTheClipboardBack keeps the monitor's Cmd+C from costing the
-// reader what they had copied: the clipboard is saved before the copy and put
-// back after it.
-func TestCopyPutsTheClipboardBack(t *testing.T) {
-	a := newApp(config.Load())
-	var steps []string
-	a.clipKeeper = func() func() {
-		steps = append(steps, "save")
-		return func() { steps = append(steps, "restore") }
+// TestScreenshotDragIsNoSelection keeps the drag that draws a screenshot's
+// or an OCR tool's region from being read as a selection: the screenshot is on its way to the
+// clipboard, and a Cmd+C then would race it.
+func TestScreenshotDragIsNoSelection(t *testing.T) {
+	sys := &fakeDesktop{screenshot: true}
+	m := &monitor{desktop: sys, pointer: func() (mygo.Point, bool) { return mygo.Point{}, true }}
+	start := time.Now()
+	m.watchMouse(true, start, true)
+	m.pointer = func() (mygo.Point, bool) { return mygo.Point{X: 200, Y: 120}, true }
+	if _, ok := m.watchMouse(false, start.Add(400*time.Millisecond), true); ok {
+		t.Error("a drag with the screenshot tool showing counted as a selection")
 	}
-	sys := &fakeDesktop{copied: "word", onCopy: func() { steps = append(steps, "copy") }}
-	m := newMonitor(a, sys)
-	input := fakeTarget{text: desktop.Text{Value: "a long input", WholeValue: true}}
 
-	if got := m.readSelection(desktop.App{PID: 1}, input); got != "word" {
-		t.Fatalf("copied = %q", got)
-	}
-	if strings.Join(steps, " ") != "save copy restore" {
-		t.Errorf("steps = %q, want save copy restore", steps)
+	sys.screenshot = false
+	m.watchMouse(true, start.Add(time.Second), true)
+	if _, ok := m.watchMouse(false, start.Add(1400*time.Millisecond), true); !ok {
+		t.Error("an ordinary drag did not count as a selection")
 	}
 }
 
@@ -402,59 +449,19 @@ func TestClipboardAnswersAtThePointer(t *testing.T) {
 	}
 }
 
-// TestReadSelectionKeepsBlockBreaks copies when a web page's selection
-// comes back with a heading run into the line under it, and takes the copy,
-// which keeps the line break.
-func TestReadSelectionKeepsBlockBreaks(t *testing.T) {
+// TestReadSelectionTakesGluedTextAsItIs keeps a web page's selection as the
+// accessibility API reads it, even where a heading runs into the line under
+// it: a selection that was read is never copied again.
+func TestReadSelectionTakesGluedTextAsItIs(t *testing.T) {
 	sys := &fakeDesktop{copied: "The basics\nGet done ahead of Claude."}
 	m := &monitor{desktop: sys}
 	web := fakeTarget{text: desktop.Text{Value: "The basicsGet done ahead of Claude.", Role: "AXWebArea"}}
 
-	if got := m.readSelection(desktop.App{PID: 1}, web); got != sys.copied {
-		t.Errorf("selection = %q, want the copy %q", got, sys.copied)
-	}
-}
-
-// TestReadSelectionKeepsGluedTextWhenTheCopyDiffers keeps what the
-// accessibility API read when the copy is some other text.
-func TestReadSelectionKeepsGluedTextWhenTheCopyDiffers(t *testing.T) {
-	sys := &fakeDesktop{copied: "something else entirely"}
-	m := &monitor{desktop: sys}
-	web := fakeTarget{text: desktop.Text{Value: "The basicsGet done.", Role: "AXWebArea"}}
-
-	if got := m.readSelection(desktop.App{PID: 1}, web); got != "The basicsGet done." {
+	if got := m.readSelection(desktop.App{PID: 1}, web); got != "The basicsGet done ahead of Claude." {
 		t.Errorf("selection = %q", got)
 	}
-}
-
-// TestReadSelectionDoesNotCopyOrdinaryText reads a selection straight, with
-// no copy, when nothing in it looks run together: a camel-case word or a
-// native text field's selection is left as it is.
-func TestReadSelectionDoesNotCopyOrdinaryText(t *testing.T) {
-	for _, tc := range []desktop.Text{
-		{Value: "Let's discuss it tomorrow.", Role: "AXWebArea"},
-		{Value: "JavaScript", Role: "AXWebArea"},
-		{Value: "The basicsGet done.", Role: "AXTextArea"},
-	} {
-		sys := &fakeDesktop{copied: "copied"}
-		m := &monitor{desktop: sys}
-		if got := m.readSelection(desktop.App{PID: 1}, fakeTarget{text: tc}); got != tc.Value {
-			t.Errorf("selection = %q, want %q", got, tc.Value)
-		}
-		if sys.calls != 0 {
-			t.Errorf("%q: copied %d times, want 0", tc.Value, sys.calls)
-		}
-	}
-}
-
-// TestReadSelectionCamelCaseInASentence may copy over a name like GitHub,
-// which looks glued, but the text the reader gets is the same.
-func TestReadSelectionCamelCaseInASentence(t *testing.T) {
-	sys := &fakeDesktop{copied: "We use GitHub Actions."}
-	m := &monitor{desktop: sys}
-	web := fakeTarget{text: desktop.Text{Value: "We use GitHub Actions.", Role: "AXWebArea"}}
-	if got := m.readSelection(desktop.App{PID: 1}, web); got != "We use GitHub Actions." {
-		t.Errorf("selection = %q", got)
+	if sys.calls != 0 {
+		t.Errorf("copied %d times, want 0", sys.calls)
 	}
 }
 
@@ -478,7 +485,7 @@ func (c *countingDesktop) CopySelection(int) (string, error) {
 }
 
 // TestCopiesNeverOverlap checks that selections read at the same moment
-// copy one after another: Cmd+C and the clipboard's restore running on two
+// copy one after another: a copy and the clipboard's restore running on two
 // threads at once crashed the app.
 func TestCopiesNeverOverlap(t *testing.T) {
 	sys := &countingDesktop{}
