@@ -140,6 +140,11 @@ type System interface {
 	// ModifiersDown reports whether any of Ctrl, Option, Shift or Command is
 	// held, to wait for a shortcut's keys to go up before reading the app.
 	ModifiersDown() bool
+	// ScreenshotActive reports whether the system's screenshot tool is on
+	// screen, choosing a region or a window: a drag then draws the region,
+	// it does not select text, and the screenshot is on its way to the
+	// clipboard.
+	ScreenshotActive() bool
 
 	// OCRImage reads the text of an image file with Vision.
 	OCRImage(path string) (string, error)

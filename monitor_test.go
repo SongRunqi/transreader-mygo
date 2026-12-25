@@ -104,6 +104,8 @@ type fakeDesktop struct {
 	text         desktop.Text
 	textErr      error
 	mouseDown    bool
+	screenshot   bool
+	copyErr      error
 	runningApps  []desktop.App
 	browserPages []desktop.BrowserPage
 	browserErr   error
@@ -116,12 +118,16 @@ func (f *fakeDesktop) CopySelection(pid int) (string, error) {
 	if f.onCopy != nil {
 		f.onCopy()
 	}
+	if f.copyErr != nil {
+		return "", f.copyErr
+	}
 	return f.copied, nil
 }
 
 func (f *fakeDesktop) Trusted(desktop.Permission) bool  { return true }
 func (f *fakeDesktop) FocusedApp() (desktop.App, error) { return f.app, nil }
 func (f *fakeDesktop) MouseDown() bool                  { return f.mouseDown }
+func (f *fakeDesktop) ScreenshotActive() bool           { return f.screenshot }
 func (f *fakeDesktop) DocumentURL(int) string           { return "" }
 func (f *fakeDesktop) RunningApps() ([]desktop.App, error) {
 	return f.runningApps, nil
@@ -206,6 +212,48 @@ func TestCopyPutsTheClipboardBack(t *testing.T) {
 	}
 	if strings.Join(steps, " ") != "save copy restore" {
 		t.Errorf("steps = %q, want save copy restore", steps)
+	}
+}
+
+// TestFailedCopyLeavesTheClipboard keeps a Cmd+C that copied nothing from
+// writing the clipboard at all: putting the old contents back would be one
+// more entry in a clipboard history app, and could bury a screenshot that
+// landed meanwhile.
+func TestFailedCopyLeavesTheClipboard(t *testing.T) {
+	a := newApp(config.Load())
+	var steps []string
+	a.clipKeeper = func() func() {
+		steps = append(steps, "save")
+		return func() { steps = append(steps, "restore") }
+	}
+	sys := &fakeDesktop{copyErr: desktop.ErrNoCopy}
+	m := newMonitor(a, sys)
+
+	if got := m.copySelection(1); got != "" {
+		t.Fatalf("copied = %q, want nothing", got)
+	}
+	if strings.Join(steps, " ") != "save" {
+		t.Errorf("steps = %q, want only save", steps)
+	}
+}
+
+// TestScreenshotDragIsNoSelection keeps the drag that draws a screenshot's
+// region from being read as a selection: the screenshot is on its way to the
+// clipboard, and a Cmd+C then would race it.
+func TestScreenshotDragIsNoSelection(t *testing.T) {
+	sys := &fakeDesktop{screenshot: true}
+	m := &monitor{desktop: sys, pointer: func() (mygo.Point, bool) { return mygo.Point{}, true }}
+	start := time.Now()
+	m.watchMouse(true, start, true)
+	m.pointer = func() (mygo.Point, bool) { return mygo.Point{X: 200, Y: 120}, true }
+	if _, ok := m.watchMouse(false, start.Add(400*time.Millisecond), true); ok {
+		t.Error("a drag with the screenshot tool showing counted as a selection")
+	}
+
+	sys.screenshot = false
+	m.watchMouse(true, start.Add(time.Second), true)
+	if _, ok := m.watchMouse(false, start.Add(1400*time.Millisecond), true); !ok {
+		t.Error("an ordinary drag did not count as a selection")
 	}
 }
 

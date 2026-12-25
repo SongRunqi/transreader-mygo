@@ -3,6 +3,7 @@ package main
 import (
 	"log"
 	"os"
+	"runtime"
 	"strconv"
 	"strings"
 
@@ -66,7 +67,12 @@ func runGUI() {
 	if sys, err := desktop.NewSystem(); err == nil {
 		a.desktop = sys
 		a.monitor = newMonitor(a, sys)
-		a.clipKeeper = keepSystemClipboard
+		// On macOS the native module saves and puts back the pasteboard
+		// itself, every type of every item, and only when its own copy or
+		// paste is still what the clipboard holds; elsewhere the app does.
+		if runtime.GOOS != "darwin" {
+			a.clipKeeper = keepSystemClipboard
+		}
 	} else {
 		log.Printf("%s不可用：%v", nativeName, err)
 	}

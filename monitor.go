@@ -50,6 +50,10 @@ type monitor struct {
 	lastDecision string
 	lastLogged   string
 	downOnBar    bool // the button went down over the selection bar or the card
+	// downInShot is a press while the system's screenshot tool showed: the
+	// drag that follows draws a region, and the screenshot is on its way to
+	// the clipboard, which a Cmd+C must not race.
+	downInShot bool
 	// downPt is where the pointer pressed, to tell a drag from a click.
 	downPt    mygo.Point
 	downKnown bool
@@ -213,9 +217,11 @@ func (m *monitor) watchMouse(down bool, now time.Time, running bool) (selectionG
 			onBar = m.app.barPressed()
 		}
 		pt, known := m.pointerAt()
+		shot := running && m.desktop.ScreenshotActive()
 		m.mu.Lock()
 		m.downAt = now
 		m.downOnBar = onBar
+		m.downInShot = shot
 		m.downPt, m.downKnown = pt, known
 		m.mu.Unlock()
 	case !down && wasDown:
@@ -224,9 +230,14 @@ func (m *monitor) watchMouse(down bool, now time.Time, running bool) (selectionG
 		rapid := !m.lastUp.IsZero() && now.Sub(m.lastUp) < 500*time.Millisecond
 		m.lastUp = now
 		onBar := m.downOnBar
+		shot := m.downInShot
 		downPt, downKnown := m.downPt, m.downKnown
 		m.mu.Unlock()
 		if !running {
+			return selectionGesture{}, false
+		}
+		if shot {
+			m.note("", "", "截图中，不读取")
 			return selectionGesture{}, false
 		}
 		at, known := m.pointerAt()
@@ -418,17 +429,21 @@ func sameLetters(a, b string) bool {
 
 // copySelection copies the app's selection with Cmd+C and puts back what the
 // clipboard held before, so reading a selection never costs the reader what
-// they had copied.
+// they had copied. A copy that copied nothing puts nothing back: writing the
+// old contents again would be one more entry in a clipboard history app, and
+// could bury a screenshot that landed meanwhile.
 func (m *monitor) copySelection(pid int) string {
 	clipboardMu.Lock()
 	defer clipboardMu.Unlock()
+	restore := func() {}
 	if m.app != nil {
-		defer m.app.keepClipboard()()
+		restore = m.app.keepClipboard()
 	}
 	copied, err := m.desktop.CopySelection(pid)
 	if err != nil {
 		return ""
 	}
+	restore()
 	return copied
 }
 

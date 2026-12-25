@@ -48,8 +48,8 @@ func (a *app) writingAssist() {
 		restore := a.keepClipboard()
 		if copied, err := a.desktop.CopySelection(app.PID); err == nil {
 			text = copied
+			restore()
 		}
-		restore()
 		clipboardMu.Unlock()
 	}
 	text = strings.TrimSpace(text)
