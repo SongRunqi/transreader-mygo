@@ -1,7 +1,7 @@
 {
   "name": "TransReader",
   "identifier": "com.transreader.app",
-  "version": "0.3.7",
+  "version": "0.3.8",
   "out": "build",
   "urlSchemes": [
     "transreader"
