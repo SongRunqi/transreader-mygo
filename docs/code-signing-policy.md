@@ -53,9 +53,10 @@ The project currently has one maintainer.
 
 1. The version in `mygo.json` and the matching `## <version>` section in
    `CHANGELOG.md` are updated and committed.
-2. A tag `v<version>` is pushed. `.github/workflows/release.yml` checks that
-   the tag, the version and the changelog agree, then creates a draft GitHub
-   release.
+2. The commit reaches `main`. Because the version has no `v<version>` tag
+   yet, `.github/workflows/release.yml` checks that the version and the
+   changelog agree, creates the tag on that commit and a draft GitHub release.
+   (A maintainer can also push the tag, or run the workflow by hand.)
 3. The Windows job runs on a GitHub-hosted `windows-latest` runner and builds
    the app from that tag with:
 

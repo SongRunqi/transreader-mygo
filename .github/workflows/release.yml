@@ -1,43 +1,118 @@
 name: Release
 
-# Push a tag such as v0.1.0 to build, sign, notarize and publish the app for
-# macOS, and to build and publish the Windows installer (unsigned for now).
-# The tag must match "version" in mygo.json, and CHANGELOG.md must have a
-# section for that version: it becomes the release notes the update window
-# shows.
+# Publishes the app for macOS (built, signed and notarized) and the Windows
+# installer (unsigned for now) as a GitHub release.
+#
+# A release starts by itself when main gets a "version" in mygo.json that has
+# no v<version> tag yet: the prepare job checks the changelog, creates the tag
+# on that commit and the rest of this run builds and publishes it. A tag made
+# with the workflow's own token starts no other run, so the release happens in
+# this run only. Pushes to main whose version already has a tag do nothing.
+#
+# Two other ways in, for a release the automatic one missed or one to retry:
+# push a v<version> tag yourself, or run this workflow by hand from the
+# Actions page (it releases main's version, and reuses its tag if there is
+# one).
+#
+# Either way the tag must match "version" in mygo.json, and CHANGELOG.md must
+# have a section for that version: it becomes the release notes the update
+# window shows.
 on:
   push:
+    branches: [main]
     tags: ["v*"]
+  workflow_dispatch:
 
 permissions:
-  contents: write # the draft release, its files, and the manifests apps read
+  contents: write # the tag, the draft release, its files, and the manifests apps read
 
+# One release run at a time, so two pushes to main cannot both create the same
+# tag. A queued run that is replaced by a newer one is fine: the newer one
+# checks the same thing.
 concurrency:
-  group: release-${{ github.ref }}
+  group: release
   cancel-in-progress: false
 
 jobs:
-  check:
+  prepare:
     runs-on: ubuntu-latest
+    outputs:
+      release: ${{ steps.decide.outputs.release }}
+      tag: ${{ steps.decide.outputs.tag }}
+      sha: ${{ steps.decide.outputs.sha }}
     steps:
       - uses: actions/checkout@v7
-      - name: Check the tag, the version and the changelog
+        with:
+          fetch-depth: 0 # the tags, to see whether this version has one
+
+      - name: Decide whether to release, and check the version and the changelog
+        id: decide
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           version="$(jq -r .version mygo.json)"
-          if [ "$GITHUB_REF_NAME" != "v$version" ]; then
-            echo "::error::Tag $GITHUB_REF_NAME does not match version $version in mygo.json"
-            exit 1
+          tag="v$version"
+          sha="$GITHUB_SHA"
+          create=false
+
+          if [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF_TYPE" = tag ]; then
+            if [ "$GITHUB_REF_NAME" != "$tag" ]; then
+              echo "::error::Tag $GITHUB_REF_NAME does not match version $version in mygo.json"
+              exit 1
+            fi
+          elif git rev-parse -q --verify "refs/tags/$tag" > /dev/null; then
+            if [ "$GITHUB_EVENT_NAME" = push ]; then
+              echo "::notice::$tag already exists, so this push to main releases nothing"
+              echo "release=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            # Run by hand for a version that has a tag: release that tag again.
+            sha="$(git rev-list -n 1 "$tag")"
+            git checkout -q "$sha"
+            if [ "$(jq -r .version mygo.json)" != "$version" ]; then
+              echo "::error::Tag $tag points at a commit whose mygo.json has another version"
+              exit 1
+            fi
+          else
+            create=true
           fi
+
           if ! grep -Eq "^## \[?$version\]?([[:space:]]|$)" CHANGELOG.md; then
             echo "::error::CHANGELOG.md has no ## $version section"
             exit 1
           fi
 
+          if [ "$create" = true ]; then
+            if ! gh api "repos/$GITHUB_REPOSITORY/git/refs" \
+                -f ref="refs/tags/$tag" -f sha="$sha" > /dev/null; then
+              # Another run may have made it a moment ago.
+              if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" > /dev/null 2>&1; then
+                echo "::notice::$tag was created by another run, so this run releases nothing"
+                echo "release=false" >> "$GITHUB_OUTPUT"
+                exit 0
+              fi
+              echo "::error::Could not create the tag $tag"
+              exit 1
+            fi
+            echo "::notice::Created the tag $tag on $sha"
+          fi
+
+          {
+            echo "release=true"
+            echo "tag=$tag"
+            echo "sha=$sha"
+          } >> "$GITHUB_OUTPUT"
+
   draft:
-    needs: check
+    needs: prepare
+    if: needs.prepare.outputs.release == 'true'
     runs-on: ubuntu-latest
+    env:
+      TAG: ${{ needs.prepare.outputs.tag }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
       - name: Extract the release notes from CHANGELOG.md
         run: |
           version="$(jq -r .version mygo.json)"
@@ -51,17 +126,17 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
-            gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" \
               --notes-file "$RUNNER_TEMP/notes.md"
           else
-            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
-              --draft --verify-tag --title "TransReader $GITHUB_REF_NAME" \
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" \
+              --draft --verify-tag --title "TransReader $TAG" \
               --notes-file "$RUNNER_TEMP/notes.md"
           fi
 
   build:
-    needs: draft
+    needs: [prepare, draft]
     # macos-15 rather than macos-latest: on 2026-12-23 no macos-latest
     # (macOS 26 arm64) runner took the job in four tries of 15 minutes each.
     # macos-15 has Xcode 16, enough for the Swift package (tools 6.0,
@@ -69,6 +144,8 @@ jobs:
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
@@ -121,10 +198,14 @@ jobs:
   # approves the project, sign the files here, before they are uploaded (see
   # docs/code-signing-policy.md).
   windows:
-    needs: build
+    needs: [prepare, build]
     runs-on: windows-latest
+    env:
+      TAG: ${{ needs.prepare.outputs.tag }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
@@ -147,15 +228,17 @@ jobs:
           ls -la build/windows-amd64
           test -f "build/windows-amd64/transreader-setup-$version-amd64.exe"
           test -f build/windows-amd64/update-windows-amd64.json
-          assets="$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')"
+          assets="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')"
           echo "$assets"
           for name in "transreader-setup-$version-amd64.exe" update-windows-amd64.json update-darwin-universal.json; do
             grep -qx "$name" <<< "$assets" || { echo "::error::The release has no $name"; exit 1; }
           done
 
   publish:
-    needs: [build, windows]
+    needs: [prepare, build, windows]
     runs-on: ubuntu-latest
+    env:
+      TAG: ${{ needs.prepare.outputs.tag }}
     steps:
       # A tag with a suffix, such as v0.2.0-beta.1, is a prerelease: only
       # apps whose users chose prereleases update to it.
@@ -164,7 +247,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           args=(--draft=false)
-          case "$GITHUB_REF_NAME" in
+          case "$TAG" in
             *-*) args+=(--prerelease) ;;
           esac
-          gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" "${args[@]}"
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" "${args[@]}"
