@@ -67,7 +67,7 @@ func (a *app) composer(c *ui.Context, pal palette) {
 func (a *app) composerBar(c *ui.Context, pal palette) {
 	width, _ := c.Size()
 	usage := a.deeplUsageText()
-	hasSwitch := len(a.cfg.DeepLKeys) > 0
+	hasSwitch := a.switchEngine() != ""
 	lay := composerLayout(composerInnerWidth(width), usage, hasSwitch)
 
 	ui.Row(c).Gap(2).AlignItems(ui.Center).Margin(0, 0, 0, -6).Children(func() {
@@ -191,36 +191,49 @@ func textWidth(s string, size float32) float32 {
 	return w
 }
 
-// engineSwitch picks what translates, the same setting as the settings page's
-// 翻译引擎: it shows only when there is a DeepL key to switch to.
+// switchEngine is the engine the switch in the input turns on after AI: the
+// one picked last, which needs a key for DeepL. "" when there is none, and the
+// switch does not show.
+func (a *app) switchEngine() string {
+	e := a.cfg.MachineEngine
+	if e == config.EngineDeepL && len(a.cfg.DeepLKeys) == 0 {
+		return ""
+	}
+	return e
+}
+
+// engineSwitch picks what translates in the display mode in use, the same
+// setting as the settings page's 谁来翻译: AI, or the engine picked last.
 func (a *app) engineSwitch(c *ui.Context, pal palette, short bool) {
+	engine := a.switchEngine()
 	sel := 0
-	if a.cfg.UseDeepL() {
+	if a.cfg.UsesMachine() {
 		sel = 1
 	}
 	width, ai := composerSwitchWide, "AI 模型"
 	if short {
 		width, ai = composerSwitchShort, "AI"
 	}
-	if pillSegmented(c, pal, &sel, width, ai, "DeepL").Shrink(0).Changed() {
-		a.setEngine(sel == 1)
+	if pillSegmented(c, pal, &sel, width, ai, config.EngineName(engine)).Shrink(0).Changed() {
+		if sel == 1 {
+			a.setEngine(engine)
+		} else {
+			a.setEngine(config.EngineAI)
+		}
 	}
 }
 
-// setEngine switches the translation engine and keeps the choice.
-func (a *app) setEngine(deepl bool) {
-	engine := config.EngineAI
-	if deepl {
-		engine = config.EngineDeepL
-	}
-	if a.cfg.Engine == engine {
+// setEngine sets what translates in the display mode in use and keeps the
+// choice.
+func (a *app) setEngine(engine string) {
+	if a.cfg.ActiveEngine() == engine {
 		return
 	}
-	a.cfg.Engine = engine
+	a.cfg.SetActiveEngine(engine)
 	if err := a.cfg.Save(); err != nil {
 		a.setStatus("保存失败：" + err.Error())
 	}
-	if deepl {
+	if engine == config.EngineDeepL {
 		go a.refreshDeepLUsage(0)
 	}
 	a.refresh()

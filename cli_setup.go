@@ -371,28 +371,30 @@ func cmdDoctor(c *cliContext, args []string) (any, []string, error) {
 		cliInfo["inPath"] = sameProgram(found, exe)
 	}
 	data := map[string]any{
-		"version":       appVersion(),
-		"configPath":    config.Path(),
-		"configExists":  fileExists(config.Path()),
-		"provider":      cfg.ProviderName(),
-		"model":         cfg.Model(),
-		"apiKeyPresent": cfg.APIKey() != "",
-		"apiFormat":     cfg.APIFormat(),
-		"baseURL":       cfg.BaseURL(),
-		"engine":        cfg.Engine,
-		"deeplKeys":     len(cfg.DeepLKeys),
-		"dbPath":        filepath.Join(config.Dir(), "translations.db"),
-		"writingReview": cfg.WritingReviewEnabled,
-		"cli":           cliInfo,
+		"version":             appVersion(),
+		"configPath":          config.Path(),
+		"configExists":        fileExists(config.Path()),
+		"provider":            cfg.ProviderName(),
+		"model":               cfg.Model(),
+		"apiKeyPresent":       cfg.APIKey() != "",
+		"apiFormat":           cfg.APIFormat(),
+		"baseURL":             cfg.BaseURL(),
+		"engine":              cfg.Engine,
+		"translateOnlyEngine": cfg.TranslateOnlyEngine,
+		"tts":                 cfg.TTS,
+		"deeplKeys":           len(cfg.DeepLKeys),
+		"dbPath":              filepath.Join(config.Dir(), "translations.db"),
+		"writingReview":       cfg.WritingReviewEnabled,
+		"cli":                 cliInfo,
 	}
 	if !cfg.WritingReviewEnabled {
 		warnings = append(warnings, "写作纠错记录未开启，语法诊断会少一类证据")
 	}
 	switch {
-	case cfg.UseDeepL() && len(cfg.DeepLKeys) == 0:
+	case cfg.AnyDeepL() && len(cfg.DeepLKeys) == 0:
 		warnings = append(warnings, "翻译引擎是 DeepL，但还没有 DeepL API Key")
-	case cfg.UseDeepL() && cfg.APIKey() == "":
-		warnings = append(warnings, "未配置 AI 服务商的 API Key：DeepL 只给译文，没有语法分析")
+	case cfg.Engine != config.EngineAI && cfg.APIKey() == "":
+		warnings = append(warnings, "未配置 AI 服务商的 API Key："+config.EngineName(cfg.Engine)+"只给译文，没有语法分析")
 	case cfg.APIKey() == "":
 		warnings = append(warnings, "未配置 API Key：可以读历史、讲解、出题，但不能新翻译")
 	}

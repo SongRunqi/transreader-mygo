@@ -118,6 +118,9 @@ type app struct {
 	// pressed; settingsTest is the last connection test's outcome.
 	recordMods   ui.Modifiers
 	settingsTest connTest
+	// engineTests are the outcomes of the settings page's engine tests, by
+	// engine.
+	engineTests map[string]connTest
 
 	// root is the window's whole view, whose committed box tells how much room
 	// there is for a panel that must fit in it.

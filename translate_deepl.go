@@ -10,28 +10,30 @@ import (
 	"transreader-go/internal/config"
 )
 
-// translate translates text with the engine the config picks: the model,
-// or DeepL with the model analysing the grammar in 分析. Both report the same
-// updates, so the window and the CLI need not know which ran.
+// translate translates text with what the config picks for the display mode
+// in use: the model, or a translation engine with the model analysing the
+// grammar in 翻译 + 解析. Both report the same updates, so the window and the
+// CLI need not know which ran.
 func translate(ctx context.Context, c *config.Config, client *chatClient, text string, onUpdate func(StreamUpdate)) error {
-	if c.UseDeepL() {
-		return translateDeepL(ctx, c, client, text, onUpdate)
+	if c.UsesMachine() {
+		return translateMachine(ctx, c, client, c.ActiveEngine(), text, onUpdate)
 	}
 	return translateStream(ctx, c, client, text, onUpdate)
 }
 
-// analysisError is the grammar analysis failing after DeepL translated: the
-// translation stands, and the reader is told the analysis is missing.
+// analysisError is the grammar analysis failing after an engine translated:
+// the translation stands, and the reader is told the analysis is missing.
 type analysisError struct{ err error }
 
 func (e *analysisError) Error() string { return "语法分析没有完成：" + e.err.Error() }
 func (e *analysisError) Unwrap() error { return e.err }
 
-// translateDeepL has DeepL translate text a sentence at a time, shows the
-// translations at once, and then, in 分析, has the model analyse the grammar
-// of each sentence, keeping DeepL's translation. In 翻译, or without a model
-// configured, the translation is all there is.
-func translateDeepL(ctx context.Context, c *config.Config, client *chatClient, text string, onUpdate func(StreamUpdate)) error {
+// translateMachine has a translation engine translate text a sentence at a
+// time, shows the translations at once, and then, in 翻译 + 解析, has the
+// model analyse the grammar of each sentence, keeping the engine's
+// translation. In 仅翻译, or without a model configured, the translation is
+// all there is.
+func translateMachine(ctx context.Context, c *config.Config, client *chatClient, engine, text string, onUpdate func(StreamUpdate)) error {
 	sources := splitSentences(text)
 	if len(sources) == 0 {
 		return errors.New("没有要翻译的文字")
@@ -40,7 +42,7 @@ func translateDeepL(ctx context.Context, c *config.Config, client *chatClient, t
 	if len(sources) > 1 && len([]rune(text)) <= 4000 {
 		contextText = text
 	}
-	zh, err := client.deeplTranslate(ctx, c.DeepLKeys, sources, contextText)
+	zh, err := client.machineTranslate(ctx, c, engine, sources, contextText)
 	if err != nil {
 		return err
 	}
@@ -71,7 +73,7 @@ func translateDeepL(ctx context.Context, c *config.Config, client *chatClient, t
 			onUpdate(u)
 			return
 		}
-		// DeepL's sentence and translation stay; only the analysis streams.
+		// The engine's sentence and translation stay; only the analysis streams.
 		u.EN, u.ZH, u.HasEN, u.HasZH = "", "", false, false
 		if u.HasMeta || len(u.Chunks) > 0 || u.PartialChunk != nil || u.HasTip {
 			onUpdate(u)
