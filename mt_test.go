@@ -158,7 +158,7 @@ func newFakeBing(t *testing.T) *fakeBing {
 	mux.HandleFunc("/translator", func(w http.ResponseWriter, r *http.Request) {
 		n := f.pages.Add(1)
 		http.SetCookie(w, &http.Cookie{Name: "MUID", Value: fmt.Sprint("m", n), Path: "/"})
-		fmt.Fprintf(w, `<html><div id="rich_tta" data-iid="translator.5029"></div><script>_G={IG:"IG%d",EF:{}};`+
+		fmt.Fprintf(w, `<html><div data-iid="SERP.5001"></div><div id="rich_tta" data-iid="translator.5029"></div><script>_G={IG:"IG%d",EF:{}};`+
 			`var params_AbusePreventionHelper = [1766800000000,"tok%d",3600000];</script></html>`, n, n)
 	})
 	mux.HandleFunc("/ttranslatev3", func(w http.ResponseWriter, r *http.Request) {

@@ -339,7 +339,9 @@ var bingSess struct {
 
 var (
 	bingIGRe    = regexp.MustCompile(`IG:"([^"]+)"`)
-	bingIIDRe   = regexp.MustCompile(`data-iid="([^"]+)"`)
+	// The translator box's own IID, as translator.5028: the page has other
+	// elements with an IID of their own.
+	bingIIDRe   = regexp.MustCompile(`data-iid="(translator\.\d+)"`)
 	bingAbuseRe = regexp.MustCompile(`params_AbusePreventionHelper\s*=\s*\[\s*(\d+)\s*,\s*"([^"]+)"\s*,\s*(\d+)`)
 )
 
@@ -367,7 +369,7 @@ func (c *chatClient) bingSessionFor(ctx context.Context, fresh bool) (*bingSessi
 	page, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
 	if resp.StatusCode != http.StatusOK {
 		logEngineFailure("bing translator page", resp.StatusCode, resp.Request.URL.String(), page)
-		return nil, &engineHTTPError{Engine: "必应", Status: resp.StatusCode}
+		return nil, fmt.Errorf("打开 %s 的翻译页时：%w", resp.Request.URL.Host, &engineHTTPError{Engine: "必应", Status: resp.StatusCode})
 	}
 	ig := bingIGRe.FindSubmatch(page)
 	abuse := bingAbuseRe.FindSubmatch(page)
@@ -462,7 +464,6 @@ func (c *chatClient) bingTranslateWith(ctx context.Context, s *bingSession, text
 	setBrowserHeaders(req)
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Referer", s.host+"/translator")
-	req.Header.Set("Origin", s.host)
 	resp, err := s.client.Do(req)
 	if err != nil {
 		return "", false, fmt.Errorf("连不上必应翻译：%w", err)
@@ -472,7 +473,8 @@ func (c *chatClient) bingTranslateWith(ctx context.Context, s *bingSession, text
 	if resp.StatusCode != http.StatusOK {
 		logEngineFailure("bing ttranslatev3", resp.StatusCode, endpoint, data)
 		stale := resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden || resp.StatusCode == 205
-		return "", stale, &engineHTTPError{Engine: "必应", Status: resp.StatusCode}
+		host := strings.TrimPrefix(s.host, "https://")
+		return "", stale, fmt.Errorf("向 %s 发翻译请求时：%w", host, &engineHTTPError{Engine: "必应", Status: resp.StatusCode})
 	}
 	var parsed []struct {
 		Translations []struct {
