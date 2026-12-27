@@ -338,7 +338,7 @@ var bingSess struct {
 }
 
 var (
-	bingIGRe    = regexp.MustCompile(`IG:"([^"]+)"`)
+	bingIGRe = regexp.MustCompile(`IG:"([^"]+)"`)
 	// The translator box's own IID, as translator.5028: the page has other
 	// elements with an IID of their own.
 	bingIIDRe   = regexp.MustCompile(`data-iid="(translator\.\d+)"`)
