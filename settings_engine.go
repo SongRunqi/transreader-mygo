@@ -260,9 +260,15 @@ func (s *setCtx) ttsPage() {
 		ui.Text(c, "必应语音不用 Key，走的是 Edge 浏览器的朗读接口，不是官方 API；连不上时自动改用系统语音。").
 			FontSize(11.5).TextColor(pal.muted).PaddingStart(4)
 	})
-	ui.Row(c).Children(func() {
+	a.mu.Lock()
+	ttsErr := a.ttsError
+	a.mu.Unlock()
+	ui.Row(c).AlignItems(ui.Center).Gap(10).Children(func() {
 		if ui.Button(c, "试听").Clicked() {
 			a.pronounce(wordResult{Word: ttsSample})
+		}
+		if form.TTS == 1 && ttsErr != "" {
+			s.status(lineIconX, "上次没用上必应语音："+truncate(ttsErr, 100), pal.orange)
 		}
 	})
 }

@@ -2,10 +2,7 @@ package main
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/binary"
-	"encoding/hex"
-	"fmt"
 	"net/http/httptest"
 	"strings"
 	"sync"
@@ -17,16 +14,25 @@ import (
 	"transreader-go/internal/config"
 )
 
-func TestSecMSGECRoundsToFiveMinutes(t *testing.T) {
-	at := time.Date(2026, 12, 27, 6, 31, 12, 0, time.UTC)
-	s := at.Unix() + winEpoch
-	s -= s % 300
-	sum := sha256.Sum256([]byte(fmt.Sprintf("%d%s", s*10_000_000, edgeTTSToken)))
-	want := strings.ToUpper(hex.EncodeToString(sum[:]))
-	if got := secMSGEC(at); got != want {
-		t.Fatalf("token %s, want %s", got, want)
+// TestSecMSGEC checks the token against values the edge-tts project's
+// generator gives for the same times.
+func TestSecMSGEC(t *testing.T) {
+	for _, c := range []struct {
+		at   float64
+		want string
+	}{
+		{1700000000, "2CD23A2CA0B2595A-F3C846C370E05F9CC83ACC5F995C5F5D87A4D0F14CE8936A0F902E64099E38A2"},
+		{2000000000, "2D62557F1142BC5D-FD9C30C68FF194A5EE6B45FEFC5E2BA1D1239F88A90569AB55CFFFAA7799F40E"},
+		{1798351872.5, "24DD832780FB6D79-2224F3A884285CF89702F2F00797DA7C183DCAA0EEE7C394863C12591A4660AE"},
+	} {
+		sec := int64(c.at)
+		at := time.Unix(sec, int64((c.at-float64(sec))*1e9))
+		if got := secMSGEC(at); got != c.want {
+			t.Errorf("at %v: token %s, want %s", c.at, got, c.want)
+		}
 	}
-	if secMSGEC(at) != secMSGEC(at.Add(2*time.Minute)) || secMSGEC(at) == secMSGEC(at.Add(5*time.Minute)) {
+	at := time.Unix(1798351800, 0)
+	if secMSGEC(at) != secMSGEC(at.Add(4*time.Minute)) || secMSGEC(at) == secMSGEC(at.Add(5*time.Minute)) {
 		t.Fatal("the token does not follow five-minute steps")
 	}
 }
@@ -128,7 +134,7 @@ func TestBingSpeakReadsTheAudio(t *testing.T) {
 			t.Errorf("missing %q in %s", want, ssml)
 		}
 	}
-	for _, want := range []string{"TrustedClientToken=" + edgeTTSToken, "Sec-MS-GEC=", "ConnectionId="} {
+	for _, want := range []string{"TrustedClientToken=" + edgeTTSToken, "Sec-MS-GEC=", "ConnectionId=", "Sec-MS-GEC-Version=2-"} {
 		if !strings.Contains(query, want) {
 			t.Errorf("missing %q in %s", want, query)
 		}

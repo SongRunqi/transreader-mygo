@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
 	"os"
@@ -116,9 +117,16 @@ func (a *app) pronounce(w wordResult) {
 		if bing {
 			err := a.speakBing(&cfg, word, n)
 			if err == nil || errors.Is(err, errSuperseded) {
+				a.mu.Lock()
+				a.ttsError = ""
+				a.mu.Unlock()
 				return
 			}
 			// The usual voice reads instead, and the reader learns why.
+			log.Printf("tts: bing failed: %v", err)
+			a.mu.Lock()
+			a.ttsError = err.Error()
+			a.mu.Unlock()
 			a.setStatus("必应语音不可用，改用系统语音：" + err.Error())
 		}
 		if recording != "" {

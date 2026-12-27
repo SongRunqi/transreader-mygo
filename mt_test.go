@@ -17,23 +17,40 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// fakeGoogle answers like Google's widget: the text's lines, each with 译
-// in front, as segments. lose drops the last line, as a reply that merged two.
-func fakeGoogle(t *testing.T, lose *atomic.Bool, calls *atomic.Int32) {
+// fakeGoogle answers like Google's endpoints: the single endpoint gives the
+// text's lines, each with 译 in front, as segments; the t endpoint gives one
+// [translation, language] per q. limited lists the endpoints that turn the
+// network away, as Google's redirect to its "unusual traffic" page.
+type fakeGoogle struct {
+	calls   atomic.Int32
+	lose    atomic.Bool // the single endpoint drops the last line
+	limited map[string]bool
+}
+
+func newFakeGoogle(t *testing.T, limited ...string) *fakeGoogle {
 	t.Helper()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		calls.Add(1)
-		if r.URL.Query().Get("client") != "gtx" || r.URL.Query().Get("tl") != "zh-CN" {
+	f := &fakeGoogle{limited: map[string]bool{}}
+	for _, l := range limited {
+		f.limited[l] = true
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/sorry/index", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusTooManyRequests)
+		fmt.Fprint(w, "<html>unusual traffic</html>")
+	})
+	mux.HandleFunc("/translate_a/single", func(w http.ResponseWriter, r *http.Request) {
+		f.calls.Add(1)
+		client := r.URL.Query().Get("client")
+		if f.limited[client] {
+			http.Redirect(w, r, "/sorry/index", http.StatusFound)
+			return
+		}
+		if r.URL.Query().Get("tl") != "zh-CN" || r.Header.Get("User-Agent") == "" {
 			http.Error(w, "bad", http.StatusBadRequest)
 			return
 		}
-		q := r.URL.Query().Get("q")
-		if q == "robot" {
-			fmt.Fprint(w, "<html>sorry</html>")
-			return
-		}
-		lines := strings.Split(q, "\n")
-		if lose != nil && lose.Load() && len(lines) > 1 {
+		lines := strings.Split(r.URL.Query().Get("q"), "\n")
+		if f.lose.Load() && len(lines) > 1 {
 			lines = lines[:len(lines)-1]
 		}
 		var segs []any
@@ -46,31 +63,75 @@ func fakeGoogle(t *testing.T, lose *atomic.Bool, calls *atomic.Int32) {
 		}
 		segs = append(segs, []any{nil, nil, "yì"})
 		json.NewEncoder(w).Encode([]any{segs, nil, "en"})
-	}))
+	})
+	mux.HandleFunc("/translate_a/t", func(w http.ResponseWriter, r *http.Request) {
+		f.calls.Add(1)
+		if f.limited["dict-chrome-ex"] {
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
+		var out []any
+		for _, q := range r.URL.Query()["q"] {
+			out = append(out, []string{"译" + q, "en"})
+		}
+		json.NewEncoder(w).Encode(out)
+	})
+	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
-	old := googleTranslateURL
-	googleTranslateURL = srv.URL
-	t.Cleanup(func() { googleTranslateURL = old })
+	old := googleEndpoints
+	googleEndpoints = []googleEndpoint{
+		{"at", srv.URL + "/translate_a/single?client=at&dt=t", false},
+		{"t", srv.URL + "/translate_a/t?client=dict-chrome-ex", true},
+		{"gtx", srv.URL + "/translate_a/single?client=gtx&dt=t", false},
+	}
+	googleLast.mu.Lock()
+	googleLast.idx = 0
+	googleLast.mu.Unlock()
+	t.Cleanup(func() {
+		googleEndpoints = old
+		googleLast.mu.Lock()
+		googleLast.idx = 0
+		googleLast.mu.Unlock()
+	})
+	return f
 }
 
 func TestGoogleTranslatesSentenceBySentence(t *testing.T) {
-	var lose atomic.Bool
-	var calls atomic.Int32
-	fakeGoogle(t, &lose, &calls)
+	f := newFakeGoogle(t)
 	c := testClient(t)
 	got, err := c.googleTranslate(context.Background(), []string{"Cats sleep.", "Dogs run."})
-	if err != nil || strings.Join(got, "|") != "译Cats sleep.|译Dogs run." || calls.Load() != 1 {
-		t.Fatalf("got %q, %v, %d calls", got, err, calls.Load())
+	if err != nil || strings.Join(got, "|") != "译Cats sleep.|译Dogs run." || f.calls.Load() != 1 {
+		t.Fatalf("got %q, %v, %d calls", got, err, f.calls.Load())
 	}
 	// Lines that do not match: each sentence is asked for alone.
-	lose.Store(true)
-	calls.Store(0)
+	f.lose.Store(true)
+	f.calls.Store(0)
 	got, err = c.googleTranslate(context.Background(), []string{"A.", "B.", "C."})
-	if err != nil || strings.Join(got, "|") != "译A.|译B.|译C." || calls.Load() != 4 {
-		t.Fatalf("fallback got %q, %v, %d calls", got, err, calls.Load())
+	if err != nil || strings.Join(got, "|") != "译A.|译B.|译C." || f.calls.Load() != 4 {
+		t.Fatalf("fallback got %q, %v, %d calls", got, err, f.calls.Load())
 	}
-	if _, err := c.googleTranslate(context.Background(), []string{"robot"}); err == nil || !strings.Contains(err.Error(), "限制") {
-		t.Fatalf("a robot page reads as %v", err)
+}
+
+// TestGoogleMovesPastALimitedEndpoint checks that an endpoint turning the
+// network away hands over to the next, which is then tried first.
+func TestGoogleMovesPastALimitedEndpoint(t *testing.T) {
+	f := newFakeGoogle(t, "at")
+	c := testClient(t)
+	got, err := c.googleTranslate(context.Background(), []string{"Cats sleep.", "Dogs run."})
+	if err != nil || strings.Join(got, "|") != "译Cats sleep.|译Dogs run." {
+		t.Fatalf("got %q, %v", got, err)
+	}
+	f.calls.Store(0)
+	if _, err := c.googleTranslate(context.Background(), []string{"Again."}); err != nil || f.calls.Load() != 1 {
+		t.Fatalf("the endpoint that answered was not tried first: %v, %d calls", err, f.calls.Load())
+	}
+}
+
+func TestGoogleAllLimited(t *testing.T) {
+	newFakeGoogle(t, "at", "gtx", "dict-chrome-ex")
+	_, err := testClient(t).googleTranslate(context.Background(), []string{"Cats sleep."})
+	if err == nil || !strings.Contains(err.Error(), "限流") {
+		t.Fatalf("all limited reads as %v", err)
 	}
 }
 
@@ -83,58 +144,59 @@ func TestBatchesKeepSentencesInOrder(t *testing.T) {
 	}
 }
 
-// fakeBing is Edge's translator: a token, and translations that need it.
+// fakeBing is Bing's translator: a page that hands out a session, and
+// translations that want it back, cookies included.
 type fakeBing struct {
-	tokens atomic.Int32
-	expire atomic.Bool // turn the first token down, as one that ran out
+	pages  atomic.Int32
+	expire atomic.Bool // turn the first session down, as one that ran out
 }
 
 func newFakeBing(t *testing.T) *fakeBing {
 	t.Helper()
 	f := &fakeBing{}
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/auth":
-			n := f.tokens.Add(1)
-			fmt.Fprintf(w, "token%d", n)
-		case "/translate":
-			tok := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
-			if !strings.HasPrefix(tok, "token") || (f.expire.Load() && tok == "token1") {
-				w.WriteHeader(http.StatusUnauthorized)
-				fmt.Fprint(w, `{"error":{"code":401000,"message":"expired"}}`)
-				return
-			}
-			if r.URL.Query().Get("to") != "zh-Hans" {
-				http.Error(w, "to", http.StatusBadRequest)
-				return
-			}
-			var in []struct{ Text string }
-			json.NewDecoder(r.Body).Decode(&in)
-			var out []any
-			for _, it := range in {
-				out = append(out, map[string]any{"translations": []any{map[string]string{"text": "必" + it.Text, "to": "zh-Hans"}}})
-			}
-			json.NewEncoder(w).Encode(out)
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	t.Cleanup(srv.Close)
-	oldA, oldT := bingAuthURL, bingTranslateURL
-	bingAuthURL, bingTranslateURL = srv.URL+"/auth", srv.URL+"/translate"
-	bingToken.mu.Lock()
-	bingToken.val = ""
-	bingToken.mu.Unlock()
-	t.Cleanup(func() {
-		bingAuthURL, bingTranslateURL = oldA, oldT
-		bingToken.mu.Lock()
-		bingToken.val = ""
-		bingToken.mu.Unlock()
+	mux := http.NewServeMux()
+	mux.HandleFunc("/translator", func(w http.ResponseWriter, r *http.Request) {
+		n := f.pages.Add(1)
+		http.SetCookie(w, &http.Cookie{Name: "MUID", Value: fmt.Sprint("m", n), Path: "/"})
+		fmt.Fprintf(w, `<html><div id="rich_tta" data-iid="translator.5029"></div><script>_G={IG:"IG%d",EF:{}};`+
+			`var params_AbusePreventionHelper = [1766800000000,"tok%d",3600000];</script></html>`, n, n)
 	})
+	mux.HandleFunc("/ttranslatev3", func(w http.ResponseWriter, r *http.Request) {
+		r.ParseForm()
+		n := fmt.Sprint(f.pages.Load())
+		cookie, _ := r.Cookie("MUID")
+		ok := r.URL.Query().Get("IG") == "IG"+n && r.URL.Query().Get("IID") == "translator.5029" &&
+			r.PostForm.Get("token") == "tok"+n && r.PostForm.Get("key") == "1766800000000" &&
+			cookie != nil && cookie.Value == "m"+n && r.PostForm.Get("fromLang") == "auto-detect" &&
+			r.PostForm.Get("to") == "zh-Hans"
+		if !ok || (f.expire.Load() && n == "1") {
+			fmt.Fprint(w, `{"statusCode":205}`)
+			return
+		}
+		var lines []string
+		for _, l := range strings.Split(r.PostForm.Get("text"), "\n") {
+			lines = append(lines, "必"+l)
+		}
+		json.NewEncoder(w).Encode([]any{map[string]any{
+			"detectedLanguage": map[string]any{"language": "en", "score": 1},
+			"translations":     []any{map[string]string{"text": strings.Join(lines, "\n"), "to": "zh-Hans"}},
+		}})
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	old := bingTranslatorURL
+	bingTranslatorURL = srv.URL + "/translator"
+	reset := func() {
+		bingSess.mu.Lock()
+		bingSess.s = nil
+		bingSess.mu.Unlock()
+	}
+	reset()
+	t.Cleanup(func() { bingTranslatorURL = old; reset() })
 	return f
 }
 
-func TestBingTranslatesAndRenewsItsToken(t *testing.T) {
+func TestBingTranslatesAndRenewsItsSession(t *testing.T) {
 	f := newFakeBing(t)
 	f.expire.Store(true)
 	c := testClient(t)
@@ -142,12 +204,12 @@ func TestBingTranslatesAndRenewsItsToken(t *testing.T) {
 	if err != nil || strings.Join(got, "|") != "必Cats sleep.|必Dogs run." {
 		t.Fatalf("got %q, %v", got, err)
 	}
-	if f.tokens.Load() != 2 {
-		t.Fatalf("a turned-down token was not renewed: %d tokens", f.tokens.Load())
+	if f.pages.Load() != 2 {
+		t.Fatalf("a turned-down session was not renewed: %d pages", f.pages.Load())
 	}
-	// The token is kept for the next translation.
-	if _, err := c.bingTranslate(context.Background(), []string{"Again."}); err != nil || f.tokens.Load() != 2 {
-		t.Fatalf("token not kept: %v, %d tokens", err, f.tokens.Load())
+	// The session is kept for the next translation.
+	if _, err := c.bingTranslate(context.Background(), []string{"Again."}); err != nil || f.pages.Load() != 2 {
+		t.Fatalf("session not kept: %v, %d pages", err, f.pages.Load())
 	}
 }
 
@@ -155,8 +217,8 @@ func TestBingTranslatesAndRenewsItsToken(t *testing.T) {
 // alone in 仅翻译 asks no model, and 翻译 + 解析 with all AI never asks the
 // engine.
 func TestEnginesInBothModes(t *testing.T) {
-	var calls atomic.Int32
-	fakeGoogle(t, nil, &calls)
+	g := newFakeGoogle(t)
+	calls := &g.calls
 	var modelCalls atomic.Int32
 	cfg := retryProvider(t, func(w http.ResponseWriter, r *http.Request) {
 		modelCalls.Add(1)

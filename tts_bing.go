@@ -11,9 +11,11 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"math"
 	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -104,17 +106,104 @@ var edgeClockSkew struct {
 	sec int64
 }
 
-// secMSGEC is the token Edge sends with each request: the SHA-256 of the
-// time, in 100-nanosecond steps from 1601 rounded down to five minutes, and
-// the client id.
+// secMSGEC is the token Edge sends with each request, in its second form:
+// "<16 hex>-<64 hex>". The text hashed is the time, in 100-nanosecond steps
+// from 1601 rounded down to five minutes, followed by the client id. The
+// second half is the SHA-256 of Microsoft's copyright line and that text; the
+// first is a 64-bit checksum of the text keyed by that hash. The time is
+// worked out in floating point, as Edge does: the number it prints differs
+// from exact integer arithmetic for some times.
 func secMSGEC(now time.Time) string {
 	edgeClockSkew.mu.Lock()
 	skew := edgeClockSkew.sec
 	edgeClockSkew.mu.Unlock()
-	s := now.Unix() + skew + winEpoch
-	s -= s % 300
-	sum := sha256.Sum256([]byte(fmt.Sprintf("%d%s", s*10_000_000, edgeTTSToken)))
-	return strings.ToUpper(hex.EncodeToString(sum[:]))
+	t := float64(now.UnixNano())/1e9 + float64(skew) + winEpoch
+	t -= math.Mod(t, 300)
+	t *= 1e9 / 100
+	text := []byte(strconv.FormatFloat(t, 'f', 0, 64) + edgeTTSToken)
+	digest := sha256.Sum256(append([]byte(edgeCopyright), text...))
+	lo, hi := cs64(text, digest[:])
+	var sum [8]byte
+	binary.LittleEndian.PutUint32(sum[:4], lo)
+	binary.LittleEndian.PutUint32(sum[4:], hi)
+	return strings.ToUpper(hex.EncodeToString(sum[:]) + "-" + hex.EncodeToString(digest[:]))
+}
+
+// edgeCopyright is the line the token's hash starts with.
+const edgeCopyright = "Copyright (C) Microsoft Corporation. All rights reserved."
+
+// cs64Coefficients are the checksum's fixed starting terms: a multiplier and
+// an offset each.
+var cs64Coefficients = [14][2]uint32{
+	{0xE82E91B1, 0xB32700D0}, {0x44DE24C6, 0x88DFF51D}, {0x3BEB65BC, 0x29514038},
+	{0xC89C5933, 0xB328CBDF}, {0x8D1EC211, 0xD405B4D5}, {0x314EF5D5, 0x26E55F3C},
+	{0xE92491B1, 0x607801C6}, {0xF0A5B9D5, 0x82B2C1FB}, {0x06064CF3, 0xFA51A3DA},
+	{0xDA79FA60, 0x207CC464}, {0xBED20560, 0x3C3C74F3}, {0x89F9C9F8, 0xD2D14B61},
+	{0x35FA38C6, 0xBB04A2C1}, {0xCB49E3C6, 0xC5626167},
+}
+
+func rol16(v uint32) uint32 { return v<<16 | v>>16 }
+
+// cs64 is the token's checksum of text, keyed by the first eight bytes of
+// digest. All arithmetic wraps at 32 bits.
+func cs64(text, digest []byte) (uint32, uint32) {
+	keyA := binary.LittleEndian.Uint32(digest[0:4]) | 1
+	keyB := binary.LittleEndian.Uint32(digest[4:8]) | 1
+	factors := [2]uint32{keyA * 0x82893933, keyB * 0x82893933}
+
+	var terms, offsets []uint32
+	for i, co := range cs64Coefficients {
+		terms = append(terms, co[0]*factors[i%2])
+		offsets = append(offsets, co[1])
+	}
+	// The text, after a zero byte, as little-endian words, padded with zeros
+	// to an even number of words.
+	data := append([]byte{0}, text...)
+	for len(data)%4 != 0 {
+		data = append(data, 0)
+	}
+	words := make([]uint32, 0, len(data)/4+1)
+	for i := 0; i < len(data); i += 4 {
+		words = append(words, binary.LittleEndian.Uint32(data[i:]))
+	}
+	if len(words)%2 == 1 {
+		words = append(words, 0)
+	}
+	for i, w := range words {
+		term, offset := w*keyA, rol16(w)*0xEF0569FB
+		if i%2 == 1 {
+			term, offset = w*keyB, rol16(w)*0xC31713DB
+		}
+		if i == 0 {
+			term += 0xF2F90B1A * factors[0]
+			offset += 0x0B1A0000
+		}
+		terms = append(terms, term)
+		offsets = append(offsets, offset)
+	}
+
+	var swapAcc, swapLast, state, acc uint32
+	for i := 0; i < len(terms); i += 2 {
+		x, y := terms[i], terms[i+1]
+		q := rol16(offsets[i]+x) * 0x76F50F34
+		swapAcc += rol16(q)*0xC3EFEA97 + q
+		q = rol16(offsets[i+1]+y) * 0x1881CE3C
+		swapLast = rol16(q)*0x35BD1EC9 + q
+		swapAcc += swapLast
+
+		state = state*keyA + x
+		state = rol16(state) * 0xCF98B111
+		state = rol16(state) * 0x87085B9F
+		state = rol16(state) * 0x12CEB96D
+		state = rol16(state) * 0x257E1D83
+		acc += state
+		t := state*keyB + y
+		t = rol16(t) * 0xA27416F5
+		t = rol16(t) * 0xD38396FF
+		state = rol16(rol16(t)*0x7C932B89) * 0xBFA49F69
+		acc += state
+	}
+	return swapLast ^ state, swapAcc ^ acc
 }
 
 // edgeLongVoice is the full name the service wants for a voice:
@@ -330,12 +419,10 @@ var frameCodec = websocket.Codec{
 
 func (c *chatClient) edgeSynthesizeOnce(ctx context.Context, voice string, rate int, text string) ([]byte, error) {
 	connID := randomHex(16)
-	q := url.Values{}
-	q.Set("TrustedClientToken", edgeTTSToken)
-	q.Set("ConnectionId", connID)
-	q.Set("Sec-MS-GEC", secMSGEC(time.Now()))
-	q.Set("Sec-MS-GEC-Version", "1-"+edgeChromium)
-	cfg, err := websocket.NewConfig(edgeTTSURL+"?"+q.Encode(), edgeOrigin)
+	// The parameters go in the order Edge sends them.
+	query := "TrustedClientToken=" + edgeTTSToken + "&ConnectionId=" + connID +
+		"&Sec-MS-GEC=" + secMSGEC(time.Now()) + "&Sec-MS-GEC-Version=2-" + edgeChromium
+	cfg, err := websocket.NewConfig(edgeTTSURL+"?"+query, edgeOrigin)
 	if err != nil {
 		return nil, err
 	}
