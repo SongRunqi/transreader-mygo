@@ -42,8 +42,10 @@ func (c *chatClient) machineTranslate(ctx context.Context, cfg *config.Config, e
 }
 
 // browserUA is the user agent the keyless endpoints are asked with: the
-// browsers they serve send one, and some refuse a request without.
-const browserUA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36 Edg/143.0.0.0"
+// browsers they serve send one, and some refuse a request without. It is
+// Chrome's, not Edge's: Bing's translator turns away a page request that says
+// it is Edge (403). Edge's voice service sends its own, in tts_bing.go.
+const browserUA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36"
 
 // setBrowserHeaders makes a request look like the browser's own, which the
 // keyless endpoints are friendlier to.
