@@ -130,6 +130,9 @@ var DefaultShortcuts = map[string]string{
 	"toggle_monitor":    "",
 	"enhance_translate": ShortcutMods + "+e",
 	"paste_translate":   ShortcutMods + "+v",
+	// Opening the input brings the main window up on the translation tab
+	// with the cursor in its input, ready to type a word or a sentence.
+	"open_input": ShortcutMods + "+f",
 }
 
 // ShortcutSettings lists the global shortcuts in the order the settings page
@@ -141,6 +144,7 @@ var ShortcutSettings = []struct {
 	{"capture_translate", "截取翻译"},
 	{"enhance_translate", "写作辅助"},
 	{"paste_translate", "翻译剪贴板"},
+	{"open_input", "查询"},
 	{"toggle_window", "显示窗口"},
 	{"toggle_pin", "窗口置顶"},
 	{"toggle_monitor", "划词监控"},

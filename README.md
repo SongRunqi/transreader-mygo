@@ -98,6 +98,7 @@ MYGO_AUTOMATION=/tmp/tr-e2e.sock /tmp/tr-e2e &
 | 划词监控 | 轮询选中文本，单词查词、句子翻译；应用可设为包含或排除（从运行中的应用选择），排除网址可从 Safari / Chrome 等已打开的标签页添加；Cmd+C 复制时自动取消 |
 | 写作辅助 | 中文选中 → 英文；英文选中 → 语法修正，边流式边写回光标处 |
 | 翻译剪贴板 | 菜单栏或快捷键翻译剪贴板内容 |
+| 查询 | 全局快捷键（默认 Ctrl+Option+Cmd+F，Windows 为 Ctrl+Shift+Alt+F）打开主窗口的翻译页，光标直接在输入框里 |
 | 查词 | 有道词典优先，失败时用 AI；音标、按词性分组的释义、例句、近义词、相关词 |
 | 命令行 / Skill | `transreader` 输出 JSON：翻译、查词、历史摘要、学习记录；自带 `transreader-coach` skill |
 | Skill 独立更新 | `skill-v*` 独立发版，签名 manifest，`check/update/rollback/pin`，不跟 App 版本绑定 |
