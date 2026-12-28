@@ -144,72 +144,45 @@ func TestBatchesKeepSentencesInOrder(t *testing.T) {
 	}
 }
 
-// fakeBing is Bing's translator: a page that hands out a session, and
-// translations that want it back, cookies included.
+// fakeBing is the translatetext endpoint: a JSON list of sentences in, a
+// translation for each out.
 type fakeBing struct {
-	pages  atomic.Int32
-	expire atomic.Bool // turn the first session down, as one that ran out
+	calls atomic.Int32
 }
 
 func newFakeBing(t *testing.T) *fakeBing {
 	t.Helper()
 	f := &fakeBing{}
-	mux := http.NewServeMux()
-	mux.HandleFunc("/translator", func(w http.ResponseWriter, r *http.Request) {
-		n := f.pages.Add(1)
-		http.SetCookie(w, &http.Cookie{Name: "MUID", Value: fmt.Sprint("m", n), Path: "/"})
-		fmt.Fprintf(w, `<html><div data-iid="SERP.5001"></div><div id="rich_tta" data-iid="translator.5029"></div><script>_G={IG:"IG%d",EF:{}};`+
-			`var params_AbusePreventionHelper = [1766800000000,"tok%d",3600000];</script></html>`, n, n)
-	})
-	mux.HandleFunc("/ttranslatev3", func(w http.ResponseWriter, r *http.Request) {
-		r.ParseForm()
-		n := fmt.Sprint(f.pages.Load())
-		cookie, _ := r.Cookie("MUID")
-		ok := r.URL.Query().Get("IG") == "IG"+n && r.URL.Query().Get("IID") == "translator.5029" &&
-			r.PostForm.Get("token") == "tok"+n && r.PostForm.Get("key") == "1766800000000" &&
-			cookie != nil && cookie.Value == "m"+n && r.PostForm.Get("fromLang") == "auto-detect" &&
-			r.PostForm.Get("to") == "zh-Hans"
-		if !ok || (f.expire.Load() && n == "1") {
-			fmt.Fprint(w, `{"statusCode":205}`)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		f.calls.Add(1)
+		var in []string
+		if r.Method != http.MethodPost || r.URL.Query().Get("to") != "zh-Hans" ||
+			r.Header.Get("Content-Type") != "application/json" || json.NewDecoder(r.Body).Decode(&in) != nil {
+			http.Error(w, "bad request", http.StatusBadRequest)
 			return
 		}
-		var lines []string
-		for _, l := range strings.Split(r.PostForm.Get("text"), "\n") {
-			lines = append(lines, "必"+l)
+		out := make([]any, len(in))
+		for i, s := range in {
+			out[i] = map[string]any{
+				"detectedLanguage": map[string]any{"language": "en", "score": 1},
+				"translations":     []any{map[string]string{"text": "必" + s, "to": "zh-Hans"}},
+			}
 		}
-		json.NewEncoder(w).Encode([]any{map[string]any{
-			"detectedLanguage": map[string]any{"language": "en", "score": 1},
-			"translations":     []any{map[string]string{"text": strings.Join(lines, "\n"), "to": "zh-Hans"}},
-		}})
-	})
-	srv := httptest.NewServer(mux)
+		json.NewEncoder(w).Encode(out)
+	}))
 	t.Cleanup(srv.Close)
-	old := bingTranslatorURL
-	bingTranslatorURL = srv.URL + "/translator"
-	reset := func() {
-		bingSess.mu.Lock()
-		bingSess.s = nil
-		bingSess.mu.Unlock()
-	}
-	reset()
-	t.Cleanup(func() { bingTranslatorURL = old; reset() })
+	old := bingTranslateURL
+	bingTranslateURL = srv.URL
+	t.Cleanup(func() { bingTranslateURL = old })
 	return f
 }
 
-func TestBingTranslatesAndRenewsItsSession(t *testing.T) {
+func TestBingTranslatesEachSentence(t *testing.T) {
 	f := newFakeBing(t)
-	f.expire.Store(true)
 	c := testClient(t)
 	got, err := c.bingTranslate(context.Background(), []string{"Cats sleep.", "Dogs run."})
-	if err != nil || strings.Join(got, "|") != "必Cats sleep.|必Dogs run." {
-		t.Fatalf("got %q, %v", got, err)
-	}
-	if f.pages.Load() != 2 {
-		t.Fatalf("a turned-down session was not renewed: %d pages", f.pages.Load())
-	}
-	// The session is kept for the next translation.
-	if _, err := c.bingTranslate(context.Background(), []string{"Again."}); err != nil || f.pages.Load() != 2 {
-		t.Fatalf("session not kept: %v, %d pages", err, f.pages.Load())
+	if err != nil || strings.Join(got, "|") != "必Cats sleep.|必Dogs run." || f.calls.Load() != 1 {
+		t.Fatalf("got %q, %v, %d calls", got, err, f.calls.Load())
 	}
 }
 

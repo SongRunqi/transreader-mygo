@@ -9,13 +9,9 @@ import (
 	"io"
 	"log"
 	"net/http"
-	"net/http/cookiejar"
 	"net/url"
-	"regexp"
-	"strconv"
 	"strings"
 	"sync"
-	"time"
 
 	"transreader-go/internal/config"
 )
@@ -318,188 +314,66 @@ func parseGoogleList(data []byte) ([]string, error) {
 
 // ─── Bing ───
 
-// Bing is reached the way its translator page reaches it: the page hands out
-// a session (cookies, and the IG, IID, key and token values written into it),
-// and the page's translate requests send them back. From China, www.bing.com
-// sends the reader on to cn.bing.com, which answers the same way; the session
-// keeps whichever host the page came from.
-var bingTranslatorURL = "https://www.bing.com/translator"
+// Bing's engine is reached the way Microsoft Edge's built-in translator
+// reaches it: one POST of the sentences as a JSON list, answered with a
+// translation for each, with no key, token or session. Bing's own translator
+// page (www.bing.com/ttranslatev3) now turns away anything but a browser, and
+// Edge's old token endpoint (edge.microsoft.com/translate/auth) is gone.
+var bingTranslateURL = "https://edge.microsoft.com/translate/translatetext"
 
-type bingSession struct {
-	host       string // scheme and host the page came from, as https://cn.bing.com
-	ig, iid    string
-	key, token string
-	client     *http.Client // carries the page's cookies
-	at         time.Time
-	ttl        time.Duration
-}
-
-var bingSess struct {
-	mu sync.Mutex
-	s  *bingSession
-}
-
-var (
-	bingIGRe = regexp.MustCompile(`IG:"([^"]+)"`)
-	// The translator box's own IID, as translator.5028: the page has other
-	// elements with an IID of their own.
-	bingIIDRe   = regexp.MustCompile(`data-iid="(translator\.\d+)"`)
-	bingAbuseRe = regexp.MustCompile(`params_AbusePreventionHelper\s*=\s*\[\s*(\d+)\s*,\s*"([^"]+)"\s*,\s*(\d+)`)
-)
-
-// bingSessionFor is the session to translate with: the one kept while it
-// lasts, else a new one from the translator page.
-func (c *chatClient) bingSessionFor(ctx context.Context, fresh bool) (*bingSession, error) {
-	bingSess.mu.Lock()
-	defer bingSess.mu.Unlock()
-	if s := bingSess.s; !fresh && s != nil && time.Since(s.at) < s.ttl {
-		return s, nil
-	}
-	jar, _ := cookiejar.New(nil)
-	client := &http.Client{Transport: c.http.Transport, Jar: jar}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, bingTranslatorURL, nil)
-	if err != nil {
-		return nil, err
-	}
-	setBrowserHeaders(req)
-	req.Header.Set("Accept", "text/html,application/xhtml+xml")
-	resp, err := client.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("连不上必应翻译：%w", err)
-	}
-	defer resp.Body.Close()
-	page, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
-	if resp.StatusCode != http.StatusOK {
-		logEngineFailure("bing translator page", resp.StatusCode, resp.Request.URL.String(), page)
-		return nil, fmt.Errorf("打开 %s 的翻译页时：%w", resp.Request.URL.Host, &engineHTTPError{Engine: "必应", Status: resp.StatusCode})
-	}
-	ig := bingIGRe.FindSubmatch(page)
-	abuse := bingAbuseRe.FindSubmatch(page)
-	if ig == nil || abuse == nil {
-		logEngineFailure("bing translator page (no session values)", resp.StatusCode, resp.Request.URL.String(), page)
-		return nil, errors.New("必应翻译的页面变了，读不到会话参数")
-	}
-	iid := "translator.5028"
-	if m := bingIIDRe.FindSubmatch(page); m != nil {
-		iid = string(m[1])
-	}
-	ttl := 30 * time.Minute
-	if ms, err := strconv.ParseInt(string(abuse[3]), 10, 64); err == nil && ms > 0 {
-		// A little before Bing's own expiry.
-		ttl = time.Duration(ms)*time.Millisecond - time.Minute
-		if ttl < time.Minute {
-			ttl = time.Minute
-		}
-	}
-	u := resp.Request.URL
-	s := &bingSession{
-		host: u.Scheme + "://" + u.Host, ig: string(ig[1]), iid: iid,
-		key: string(abuse[1]), token: string(abuse[2]),
-		client: client, at: time.Now(), ttl: ttl,
-	}
-	bingSess.s = s
-	return s, nil
-}
-
-// bingTranslate translates the sentences with Bing. A batch of sentences goes
-// as one text, a sentence a line; when the lines that come back do not match,
-// each sentence of the batch is asked for alone.
+// bingTranslate translates the sentences with Bing, a batch at a time.
 func (c *chatClient) bingTranslate(ctx context.Context, sources []string) ([]string, error) {
 	out := make([]string, len(sources))
-	// The page takes 1000 characters a request.
-	for _, b := range batches(sources, 30, 900) {
-		part := sources[b[0]:b[1]]
-		zh, err := c.bingTranslateText(ctx, strings.Join(part, "\n"))
+	for _, b := range batches(sources, 50, 5000) {
+		zh, err := c.bingTranslateBatch(ctx, sources[b[0]:b[1]])
 		if err != nil {
 			return nil, err
 		}
-		lines := strings.Split(strings.TrimRight(zh, "\n"), "\n")
-		if len(lines) == len(part) {
-			for i, l := range lines {
-				out[b[0]+i] = strings.TrimSpace(l)
-			}
-			continue
-		}
-		for i, s := range part {
-			one, err := c.bingTranslateText(ctx, s)
-			if err != nil {
-				return nil, err
-			}
-			out[b[0]+i] = strings.TrimSpace(strings.ReplaceAll(one, "\n", " "))
-		}
+		copy(out[b[0]:], zh)
 	}
 	return out, nil
 }
 
-// bingTranslateText is one translation request, made again once with a new
-// session when Bing turns the kept one down.
-func (c *chatClient) bingTranslateText(ctx context.Context, text string) (string, error) {
-	for attempt := 0; ; attempt++ {
-		s, err := c.bingSessionFor(ctx, attempt > 0)
-		if err != nil {
-			return "", err
-		}
-		zh, stale, err := c.bingTranslateWith(ctx, s, text)
-		if err == nil {
-			return zh, nil
-		}
-		if !stale || attempt > 0 || ctx.Err() != nil {
-			return "", err
-		}
-	}
-}
-
-// bingTranslateWith is one request with a session. It reports whether the
-// session was turned down, so a new one may do.
-func (c *chatClient) bingTranslateWith(ctx context.Context, s *bingSession, text string) (string, bool, error) {
-	form := url.Values{}
-	form.Set("fromLang", "auto-detect")
-	form.Set("to", "zh-Hans")
-	form.Set("text", text)
-	form.Set("token", s.token)
-	form.Set("key", s.key)
-	endpoint := s.host + "/ttranslatev3?isVertical=1&IG=" + url.QueryEscape(s.ig) + "&IID=" + url.QueryEscape(s.iid)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(form.Encode()))
+// bingTranslateBatch is one request: each sentence goes as an item of its
+// own, and comes back as an item of its own.
+func (c *chatClient) bingTranslateBatch(ctx context.Context, part []string) ([]string, error) {
+	body, err := json.Marshal(part)
 	if err != nil {
-		return "", false, err
+		return nil, err
+	}
+	endpoint := bingTranslateURL + "?from=&to=zh-Hans&isEnterpriseClient=false"
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
+	if err != nil {
+		return nil, err
 	}
 	setBrowserHeaders(req)
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.Header.Set("Referer", s.host+"/translator")
-	resp, err := s.client.Do(req)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := c.http.Do(req)
 	if err != nil {
-		return "", false, fmt.Errorf("连不上必应翻译：%w", err)
+		return nil, fmt.Errorf("连不上必应翻译：%w", err)
 	}
 	defer resp.Body.Close()
 	data, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	if resp.StatusCode != http.StatusOK {
-		logEngineFailure("bing ttranslatev3", resp.StatusCode, endpoint, data)
-		stale := resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden || resp.StatusCode == 205
-		host := strings.TrimPrefix(s.host, "https://")
-		return "", stale, fmt.Errorf("向 %s 发翻译请求时：%w", host, &engineHTTPError{Engine: "必应", Status: resp.StatusCode})
+		logEngineFailure("bing translatetext", resp.StatusCode, endpoint, data)
+		return nil, &engineHTTPError{Engine: "必应", Status: resp.StatusCode}
 	}
 	var parsed []struct {
 		Translations []struct {
 			Text string `json:"text"`
 		} `json:"translations"`
 	}
-	if err := json.Unmarshal(data, &parsed); err != nil || len(parsed) == 0 || len(parsed[0].Translations) == 0 {
-		logEngineFailure("bing ttranslatev3", resp.StatusCode, endpoint, data)
-		// An error comes back as an object, as {"statusCode":205} for a session
-		// that ran out, or a captcha for a network Bing doubts.
-		var obj struct {
-			StatusCode  int  `json:"statusCode"`
-			ShowCaptcha bool `json:"ShowCaptcha"`
-		}
-		if json.Unmarshal(data, &obj) == nil {
-			if obj.ShowCaptcha {
-				return "", false, errors.New("必应要求人机验证，这个网络暂时用不了必应翻译；稍后重试，或换一个引擎")
-			}
-			if obj.StatusCode != 0 {
-				return "", true, &engineHTTPError{Engine: "必应", Status: obj.StatusCode}
-			}
-		}
-		return "", true, errors.New("必应翻译的回应读不懂")
+	if err := json.Unmarshal(data, &parsed); err != nil || len(parsed) != len(part) {
+		logEngineFailure("bing translatetext", resp.StatusCode, endpoint, data)
+		return nil, errors.New("必应翻译的回应读不懂")
 	}
-	return parsed[0].Translations[0].Text, false, nil
+	out := make([]string, len(part))
+	for i, p := range parsed {
+		if len(p.Translations) == 0 {
+			logEngineFailure("bing translatetext", resp.StatusCode, endpoint, data)
+			return nil, errors.New("必应翻译的回应读不懂")
+		}
+		out[i] = strings.TrimSpace(p.Translations[0].Text)
+	}
+	return out, nil
 }
