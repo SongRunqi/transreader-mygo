@@ -183,6 +183,7 @@ func registerShortcuts(a *app) []string {
 	bind("capture_translate", a.captureTranslate)
 	bind("enhance_translate", a.writingAssist)
 	bind("paste_translate", a.translateClipboard)
+	bind("open_input", a.openInput)
 	bind("toggle_window", a.toggleWindow)
 	bind("toggle_pin", a.togglePin)
 	bind("toggle_monitor", a.toggleMonitor)
@@ -303,6 +304,7 @@ func makeTray(a *app) {
 		{Label: "截取翻译", Accelerator: acceleratorOr(a.cfg.Shortcut("capture_translate")), Click: func(*mygo.MenuItem, *mygo.Window) { a.captureTranslate() }},
 		{Label: "写作辅助", Accelerator: acceleratorOr(a.cfg.Shortcut("enhance_translate")), Click: func(*mygo.MenuItem, *mygo.Window) { a.writingAssist() }},
 		{Label: "翻译剪贴板", Accelerator: acceleratorOr(a.cfg.Shortcut("paste_translate")), Click: func(*mygo.MenuItem, *mygo.Window) { a.translateClipboard() }},
+		{Label: "查询", Accelerator: acceleratorOr(a.cfg.Shortcut("open_input")), Click: func(*mygo.MenuItem, *mygo.Window) { a.openInput() }},
 		mygo.Separator(),
 		monitorItem,
 		mygo.Separator(),

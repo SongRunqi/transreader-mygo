@@ -127,6 +127,9 @@ type app struct {
 	// root is the window's whole view, whose committed box tells how much room
 	// there is for a panel that must fit in it.
 	root ui.Handle
+	// composerInput is the translation tab's input, which the 查询 shortcut
+	// puts the cursor in.
+	composerInput ui.Handle
 
 	// examplesOpen holds the words whose example sentences the reader opened;
 	// they stay folded until asked for.
@@ -218,6 +221,21 @@ func (a *app) focusWindow() {
 	}
 	a.win.Show()
 	a.win.Focus()
+}
+
+// openInput brings the window up on the translation tab with the cursor in
+// its input, from wherever the reader was: another app, another tab, the
+// window hidden, closed or minimized. What was being typed stays, so a
+// second press only puts the cursor back.
+func (a *app) openInput() {
+	if a.tab != tabResults {
+		a.selectTab(tabResults)
+	}
+	a.focusWindow()
+	// The input may not be built yet, on another tab or in a window that was
+	// hidden: the handle waits for it and focuses it on the next frame.
+	a.composerInput.Focus()
+	a.refresh()
 }
 
 func (a *app) toggleWindow() {

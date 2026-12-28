@@ -48,7 +48,8 @@ func (a *app) composer(c *ui.Context, pal palette) {
 					Placeholder(placeholder).
 					PlaceholderColor(pal.muted).
 					Label("要翻译的英文").
-					FillWidth()
+					FillWidth().
+					Bind(&a.composerInput)
 				in.OnTextKey(a.composerKey)
 				if in.FocusWithin() {
 					box.Border(1, pal.primary.Alpha(0.6))

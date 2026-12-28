@@ -246,3 +246,56 @@ func TestComposerRowWordsStayOnOneLine(t *testing.T) {
 		}
 	}
 }
+
+// The 查询 shortcut opens the translation tab from another one, with the
+// cursor in the input, so what is typed next goes there.
+func TestOpenInputFocusesTheInputFromAnotherTab(t *testing.T) {
+	a := composerApp(t)
+	a.tab = tabVocab
+	tt := ui.NewTester(a.view, 900, 700)
+	if tt.Focused("要翻译的英文") {
+		t.Fatal("input focused before the shortcut")
+	}
+	a.openInput()
+	tt.Frame()
+	if a.tab != tabResults {
+		t.Fatalf("tab %d, want the translation tab", a.tab)
+	}
+	if !tt.Focused("要翻译的英文") {
+		t.Fatal("input not focused after the shortcut")
+	}
+	tt.Type("hello")
+	if a.compose.draft != "hello" {
+		t.Fatalf("draft %q, want what was typed", a.compose.draft)
+	}
+}
+
+// A window that was hidden gets the cursor in its input once it shows.
+func TestOpenInputWaitsForAHiddenWindow(t *testing.T) {
+	a := composerApp(t)
+	tt := ui.NewTester(a.view, 900, 700)
+	tt.SetWindowHidden(true)
+	a.openInput()
+	tt.Frame()
+	tt.SetWindowHidden(false)
+	tt.Frame()
+	if !tt.Focused("要翻译的英文") {
+		t.Fatal("input not focused once the window showed")
+	}
+}
+
+// Pressing it again with the input focused keeps the text being typed.
+func TestOpenInputKeepsTheDraft(t *testing.T) {
+	a := composerApp(t)
+	tt := composerTester(t, a)
+	tt.Type("half a sent")
+	a.openInput()
+	tt.Frame()
+	if !tt.Focused("要翻译的英文") || a.compose.draft != "half a sent" {
+		t.Fatalf("focused %v, draft %q", tt.Focused("要翻译的英文"), a.compose.draft)
+	}
+	tt.Type("ence")
+	if a.compose.draft != "half a sentence" {
+		t.Fatalf("draft %q", a.compose.draft)
+	}
+}
