@@ -32,12 +32,18 @@ type settingsState struct {
 	Format    int    // 0 OpenAI-compatible, 1 Anthropic
 	BaseURL   string // the address the reader gave; empty uses the built-in one
 
-	Engine     int // 0 the model translates, 1 DeepL translates
-	DeepLKeys  []string
-	DeepLDraft string
-	DeepLError string
+	// AnalyzeBy is who translates in 翻译 + 解析: 0 the model alone, 1 an
+	// engine with the model analysing. TranslateBy is who translates in 仅翻
+	// 译: 0 an engine, 1 the model. Machine is the engine, an index into
+	// config.MachineEngines.
+	AnalyzeBy   int
+	TranslateBy int
+	Machine     int
+	DeepLKeys   []string
+	DeepLDraft  string
+	DeepLError  string
 
-	DisplayMode int // 0 translate, 1 analyze
+	DisplayMode int // 0 仅翻译, 1 翻译 + 解析
 	// TreeExpanded opens the result card's grammar tree to its second level.
 	TreeExpanded bool
 
@@ -73,6 +79,10 @@ type settingsState struct {
 
 	AutoUpdate    bool
 	WritingReview bool
+
+	TTS      int    // 0 the system voice, 1 Bing's
+	Voice    string // the Bing voice's label
+	TTSSpeed int    // 0 slow, 1 normal, 2 fast
 
 	// SavedAt is when a change was last written, for the "已生效" mark.
 	SavedAt time.Time
@@ -134,10 +144,12 @@ func (a *app) settingsSections() []settingsSection {
 	list := []settingsSection{
 		{"provider", "AI 服务商", "翻译用哪家的模型，以及它的 API Key。", lineIconSparkle,
 			[]string{"服务商", "接口格式", "接口地址", "API Key", "模型", "测试连接", "DeepSeek", "MiniMax", "GLM", "Kimi", "Anthropic", "Claude", "OpenAI", "自定义"}},
-		{"engine", "翻译引擎", "谁来翻译：AI 模型，或者 DeepL 加 AI 语法分析。", lineIconTranslate,
-			[]string{"翻译引擎", "DeepL", "DeepL API Key", "用量", "余额", "额度"}},
-		{"display", "显示", "只看译文，还是连语法一起分析。", lineIconCard,
-			[]string{"翻译卡片", "翻译", "分析", "只看译文", "语法分析", "语法树默认展开", "划词结果卡"}},
+		{"display", "翻译模式", "翻译 + 解析，还是仅翻译；各自选 AI 或翻译引擎来翻译。", lineIconCard,
+			[]string{"翻译模式", "翻译 + 解析", "仅翻译", "谁来翻译", "翻译引擎", "谷歌", "必应", "DeepL", "只看译文", "语法分析", "语法树默认展开", "划词结果卡"}},
+		{"engine", "翻译引擎", "谷歌和必应不用 Key；DeepL 要填自己的 API Key。", lineIconTranslate,
+			[]string{"翻译引擎", "谷歌", "必应", "测试", "DeepL", "DeepL API Key", "用量", "余额", "额度"}},
+		{"tts", "朗读", "朗读单词和句子用的声音。", lineIconSpeaker,
+			[]string{"朗读", "发音", "语音", "TTS", "必应", "音色", "语速", "试听", "系统语音"}},
 		{"shortcuts", "快捷键", "在任何应用里都能用的全局快捷键。", lineIconKeyboard, shortcutWords},
 		{"monitor", "划词", "在别的应用里选中文字时，TransReader 怎么接手。", lineIconCursor,
 			[]string{"划词监控", "选中文字后", "应用范围", "应用", "网址", "排除"}},
@@ -161,7 +173,7 @@ func (a *app) showSettings() {
 	a.stopRecording()
 	a.settingsForm = a.formFromConfig()
 	a.tab = tabSettings
-	if a.cfg.UseDeepL() {
+	if a.cfg.AnyDeepL() {
 		go a.refreshDeepLUsage(time.Minute)
 	}
 	a.focusWindow()
@@ -177,9 +189,23 @@ func (a *app) formFromConfig() settingsState {
 	if a.cfg.APIFormat() == config.FormatAnthropic {
 		format = 1
 	}
-	engine := 0
-	if a.cfg.UseDeepL() {
-		engine = 1
+	analyzeBy := 0
+	if a.cfg.Engine != config.EngineAI {
+		analyzeBy = 1
+	}
+	translateBy := 0
+	if a.cfg.TranslateOnlyEngine == config.EngineAI {
+		translateBy = 1
+	}
+	machine := 0
+	for i, e := range config.MachineEngines {
+		if e == a.cfg.MachineEngine {
+			machine = i
+		}
+	}
+	tts := 0
+	if a.cfg.BingTTS() {
+		tts = 1
 	}
 	display := 0
 	if !a.cfg.TranslateOnly() {
@@ -213,7 +239,9 @@ func (a *app) formFromConfig() settingsState {
 		Model:         a.cfg.CustomModels[a.cfg.ProviderName()],
 		Format:        format,
 		BaseURL:       a.cfg.BaseURLs[a.cfg.ProviderName()],
-		Engine:        engine,
+		AnalyzeBy:     analyzeBy,
+		TranslateBy:   translateBy,
+		Machine:       machine,
 		DeepLKeys:     append([]string(nil), a.cfg.DeepLKeys...),
 		DisplayMode:   display,
 		TreeExpanded:  a.cfg.CardTreeExpanded,
@@ -236,6 +264,9 @@ func (a *app) formFromConfig() settingsState {
 		Shake:         map[string]uint64{},
 		AutoUpdate:    updaterReady && updater.AutomaticChecks(),
 		WritingReview: a.cfg.WritingReviewEnabled,
+		TTS:           tts,
+		Voice:         voiceLabel(a.cfg.Voice()),
+		TTSSpeed:      speedIndex(a.cfg.TTSRate),
 	}
 }
 
@@ -312,6 +343,8 @@ func (a *app) settingsView(c *ui.Context, pal palette) {
 					s.enginePage()
 				case "display":
 					s.displayPage()
+				case "tts":
+					s.ttsPage()
 				case "shortcuts":
 					s.shortcutsPage()
 				case "monitor":
@@ -592,30 +625,6 @@ func providerID(name string) string {
 		}
 	}
 	return "deepseek"
-}
-
-// ─── 显示 ───
-
-func (s *setCtx) displayPage() {
-	c, pal, a, form := s.c, s.pal, s.a, s.form
-	s.card(func() {
-		s.row("翻译卡片", "翻译只给译文；分析再加上句型、时态、语法树和提示。", func() {
-			if pillSegmented(c, pal, &form.DisplayMode, 220, "翻译", "分析").Changed() {
-				a.commitSettings()
-			}
-		})
-		ui.Box(c).Padding(4, 14, 14).Children(func() { displayPreview(c, pal, form.DisplayMode) })
-	})
-	// The tree has nothing to open in 翻译, which draws none.
-	s.reveal("display-tree", form.DisplayMode == 1, func() {
-		s.card(func() {
-			s.row("语法树默认展开", "划词结果卡里的语法树打开时就展开到第二层；关掉只显示第一层。", func() {
-				if ui.Switch(c, &form.TreeExpanded).Label("语法树默认展开").Changed() {
-					a.commitSettings()
-				}
-			})
-		})
-	})
 }
 
 // displayPreview is a small card in the mode chosen, which fades into the
@@ -1163,11 +1172,28 @@ func (a *app) applySettings(form settingsState) {
 	} else {
 		delete(a.cfg.BaseURLs, id)
 	}
-	if form.Engine == 1 {
-		a.cfg.Engine = config.EngineDeepL
+	machine := config.MachineEngines[0]
+	if form.Machine >= 0 && form.Machine < len(config.MachineEngines) {
+		machine = config.MachineEngines[form.Machine]
+	}
+	a.cfg.MachineEngine = machine
+	if form.AnalyzeBy == 1 {
+		a.cfg.Engine = machine
 	} else {
 		a.cfg.Engine = config.EngineAI
 	}
+	if form.TranslateBy == 1 {
+		a.cfg.TranslateOnlyEngine = config.EngineAI
+	} else {
+		a.cfg.TranslateOnlyEngine = machine
+	}
+	if form.TTS == 1 {
+		a.cfg.TTS = config.TTSBing
+	} else {
+		a.cfg.TTS = config.TTSSystem
+	}
+	a.cfg.TTSVoice = voiceByLabel(form.Voice)
+	a.cfg.TTSRate = speedRates[clampIndex(form.TTSSpeed, len(speedRates))]
 	a.cfg.DeepLKeys = config.CleanKeys(form.DeepLKeys)
 	if form.DisplayMode == 1 {
 		a.cfg.DisplayMode = config.DisplayAnalyze
@@ -1243,7 +1269,7 @@ func (a *app) applySettings(form settingsState) {
 			a.client = client
 		}
 	}
-	if a.cfg.UseDeepL() && strings.Join(a.cfg.DeepLKeys, "\n") != oldDeepL {
+	if a.cfg.AnyDeepL() && strings.Join(a.cfg.DeepLKeys, "\n") != oldDeepL {
 		go a.refreshDeepLUsage(time.Minute)
 	}
 	go a.applyMonitorState()

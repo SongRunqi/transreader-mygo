@@ -51,7 +51,7 @@ func runGUI() {
 	a.client = client
 	// DeepL's usage shows in the window: redraw it when a key's changes.
 	deeplKeys.onChange = a.refresh
-	if cfg.UseDeepL() {
+	if cfg.AnyDeepL() {
 		go a.refreshDeepLUsage(0)
 	}
 	if updaterReady {

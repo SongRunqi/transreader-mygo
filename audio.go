@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
 	"os"
@@ -12,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"transreader-go/internal/config"
 )
 
 // errSuperseded is a sound that another one cut off: the reader asked for a new
@@ -24,6 +27,24 @@ type audioPlayer struct {
 	mu   sync.Mutex
 	stop func() // stops the sound playing now, nil when none plays
 	gen  int
+	// asked counts the sounds asked for, so a voice that took a while to
+	// make is not played after the reader asked for another.
+	asked int
+}
+
+// ask notes that a sound is asked for, returning its number.
+func (p *audioPlayer) ask() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.asked++
+	return p.asked
+}
+
+// stale reports whether a sound asked for after n has come.
+func (p *audioPlayer) stale(n int) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.asked != n
 }
 
 // begin stops the sound playing now and makes stop the way to stop the next
@@ -77,8 +98,9 @@ func audioURLFor(word string) string {
 	return "https://dict.youdao.com/dictvoice?audio=" + url.QueryEscape(word) + "&type=2"
 }
 
-// pronounce plays a word aloud in the background: the dictionary's recording
-// when there is one, the system voice otherwise.
+// pronounce plays a word or a passage aloud in the background: with Bing's
+// voice when the settings pick it, else the dictionary's recording when there
+// is one, and the system voice otherwise.
 func (a *app) pronounce(w wordResult) {
 	word := strings.TrimSpace(w.Word)
 	if word == "" {
@@ -88,7 +110,25 @@ func (a *app) pronounce(w wordResult) {
 	if recording == "" {
 		recording = audioURLFor(word)
 	}
+	n := a.audio.ask()
+	bing := a.cfg.BingTTS() && a.client != nil
+	cfg := *a.cfg
 	go func() {
+		if bing {
+			err := a.speakBing(&cfg, word, n)
+			if err == nil || errors.Is(err, errSuperseded) {
+				a.mu.Lock()
+				a.ttsError = ""
+				a.mu.Unlock()
+				return
+			}
+			// The usual voice reads instead, and the reader learns why.
+			log.Printf("tts: bing failed: %v", err)
+			a.mu.Lock()
+			a.ttsError = err.Error()
+			a.mu.Unlock()
+			a.setStatus("必应语音不可用，改用系统语音：" + err.Error())
+		}
 		if recording != "" {
 			if path, err := fetchAudio(recording); err == nil {
 				played := a.playRecording(path)
@@ -104,6 +144,45 @@ func (a *app) pronounce(w wordResult) {
 			a.setStatus("发音播放失败：" + err.Error())
 		}
 	}()
+}
+
+// speakBing has Bing's voice read text and plays it, unless another sound
+// was asked for while the voice was being made.
+func (a *app) speakBing(cfg *config.Config, text string, n int) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	mp3, err := a.client.bingSpeak(ctx, cfg, text)
+	if err != nil {
+		return err
+	}
+	if a.audio.stale(n) {
+		return errSuperseded
+	}
+	path, err := writeTempAudio(mp3)
+	if err != nil {
+		return err
+	}
+	defer os.Remove(path)
+	return a.playRecording(path)
+}
+
+// writeTempAudio puts an MP3 in a temporary file, which the player opens.
+func writeTempAudio(mp3 []byte) (string, error) {
+	f, err := os.CreateTemp("", "transreader-voice-*.mp3")
+	if err != nil {
+		return "", err
+	}
+	name := f.Name()
+	if _, err := f.Write(mp3); err != nil {
+		f.Close()
+		os.Remove(name)
+		return "", err
+	}
+	if err := f.Close(); err != nil {
+		os.Remove(name)
+		return "", err
+	}
+	return name, nil
 }
 
 // fetchAudio downloads a recording to a temporary file, which the player opens.

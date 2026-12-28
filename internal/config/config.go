@@ -44,16 +44,66 @@ var Providers = map[string]Provider{
 // ProviderOrder is the order the settings page lists the providers in.
 var ProviderOrder = []string{"deepseek", "minimax", "glm", "kimi", "anthropic", "custom"}
 
-// Translation engines: "ai" has the model translate and analyse; "deepl"
-// has DeepL translate, and the model only analyse the grammar.
+// Who translates: "ai" has the model translate (and, in 翻译 + 解析,
+// analyse); a translation engine translates and the model only analyses the
+// grammar. Google and Bing are reached through the free endpoints their own
+// web page and browser use, with no key; DeepL needs a key.
 const (
-	EngineAI    = "ai"
-	EngineDeepL = "deepl"
+	EngineAI     = "ai"
+	EngineDeepL  = "deepl"
+	EngineGoogle = "google"
+	EngineBing   = "bing"
 )
 
-// The display modes: "translate" shows the translation alone and asks for no
-// grammar, "analyze" adds the structure, tense, grammar tree and tip under
-// each sentence.
+// MachineEngines are the translation engines, in the order the settings page
+// lists them.
+var MachineEngines = []string{EngineGoogle, EngineBing, EngineDeepL}
+
+// EngineName is what the reader calls an engine.
+func EngineName(id string) string {
+	switch id {
+	case EngineDeepL:
+		return "DeepL"
+	case EngineGoogle:
+		return "谷歌"
+	case EngineBing:
+		return "必应"
+	}
+	return "AI"
+}
+
+// IsMachineEngine reports whether id is one of the translation engines.
+func IsMachineEngine(id string) bool {
+	for _, e := range MachineEngines {
+		if e == id {
+			return true
+		}
+	}
+	return false
+}
+
+// normalizeEngine is id when it is an engine this app has, "ai" otherwise.
+func normalizeEngine(id string) string {
+	id = strings.TrimSpace(strings.ToLower(id))
+	if IsMachineEngine(id) {
+		return id
+	}
+	return EngineAI
+}
+
+// The voices that read aloud: the system's (and Youdao's recording of a
+// word), or Bing's neural voices, the ones Microsoft Edge reads pages with.
+const (
+	TTSSystem = "system"
+	TTSBing   = "bing"
+)
+
+// DefaultBingVoice is the Bing voice used until the reader picks another.
+const DefaultBingVoice = "en-US-AriaNeural"
+
+// The display modes: "translate" (仅翻译) shows the translation alone and
+// asks for no grammar, "analyze" (翻译 + 解析) adds the structure, tense,
+// grammar tree and tip under each sentence.
 const (
 	DisplayTranslate = "translate"
 	DisplayAnalyze   = "analyze"
@@ -108,8 +158,13 @@ type Config struct {
 	// BaseURLs is an address the reader gave per provider, used in place of
 	// the built-in one for the format picked.
 	BaseURLs map[string]string `json:"base_urls"`
-	// Engine is what translates: "ai" or "deepl".
-	Engine string `json:"translate_engine"`
+	// Engine is what translates in 翻译 + 解析: "ai", or an engine with the
+	// model analysing. TranslateOnlyEngine is what translates in 仅翻译.
+	// MachineEngine is the engine picked last, which the switch in the main
+	// window turns back on after AI.
+	Engine              string `json:"translate_engine"`
+	TranslateOnlyEngine string `json:"translate_only_engine"`
+	MachineEngine       string `json:"machine_engine"`
 	// DeepLKeys are the DeepL API keys, tried in order: one whose quota is
 	// used up hands over to the next.
 	DeepLKeys         []string          `json:"deepl_api_keys"`
@@ -159,6 +214,13 @@ type Config struct {
 	// which are the clearest evidence of the grammar the user gets wrong. It is
 	// off by default: the corrections hold text the user was writing.
 	WritingReviewEnabled bool `json:"writing_review_enabled"`
+
+	// TTS is the voice that reads aloud: "system" or "bing". TTSVoice is the
+	// Bing voice, by its short name, and TTSRate its speed in percent, from
+	// -50 to 50.
+	TTS      string `json:"tts_engine"`
+	TTSVoice string `json:"tts_voice"`
+	TTSRate  int    `json:"tts_rate"`
 }
 
 func Dir() string {
@@ -211,9 +273,14 @@ func Load() *Config {
 	if cfg.BaseURLs == nil {
 		cfg.BaseURLs = map[string]string{}
 	}
-	if cfg.Engine != EngineDeepL {
-		cfg.Engine = EngineAI
+	cfg.normalizeEngines()
+	if cfg.TTS != TTSBing {
+		cfg.TTS = TTSSystem
 	}
+	if strings.TrimSpace(cfg.TTSVoice) == "" {
+		cfg.TTSVoice = DefaultBingVoice
+	}
+	cfg.TTSRate = clampRate(cfg.TTSRate)
 	cfg.DeepLKeys = CleanKeys(cfg.DeepLKeys)
 	cfg.DisplayMode = NormalizeDisplayMode(cfg.DisplayMode)
 	if cfg.AppFilterMode != "exclude" {
@@ -243,7 +310,13 @@ func (c *Config) Save() error {
 	raw["custom_models"] = c.CustomModels
 	raw["api_formats"] = c.APIFormats
 	raw["base_urls"] = c.BaseURLs
+	c.normalizeEngines()
 	raw["translate_engine"] = c.Engine
+	raw["translate_only_engine"] = c.TranslateOnlyEngine
+	raw["machine_engine"] = c.MachineEngine
+	raw["tts_engine"] = c.TTS
+	raw["tts_voice"] = c.TTSVoice
+	raw["tts_rate"] = clampRate(c.TTSRate)
 	raw["deepl_api_keys"] = CleanKeys(c.DeepLKeys)
 	raw["display_mode"] = NormalizeDisplayMode(c.DisplayMode)
 	raw["shortcuts"] = c.Shortcuts
@@ -337,8 +410,89 @@ func DefaultBaseURL(id, format string) string {
 	return p.BaseURL
 }
 
-// UseDeepL reports whether DeepL translates, the model only analysing.
-func (c *Config) UseDeepL() bool { return c.Engine == EngineDeepL }
+// normalizeEngines keeps the engines to ones this app has. A config from
+// before 仅翻译 had an engine of its own uses the one engine for both modes,
+// as it did then; the engine picked last is one the modes use, else DeepL
+// when there is a DeepL key, else none.
+func (c *Config) normalizeEngines() {
+	c.Engine = normalizeEngine(c.Engine)
+	if strings.TrimSpace(c.TranslateOnlyEngine) == "" {
+		c.TranslateOnlyEngine = c.Engine
+	}
+	c.TranslateOnlyEngine = normalizeEngine(c.TranslateOnlyEngine)
+	if !IsMachineEngine(strings.TrimSpace(strings.ToLower(c.MachineEngine))) {
+		c.MachineEngine = ""
+	} else {
+		c.MachineEngine = strings.TrimSpace(strings.ToLower(c.MachineEngine))
+	}
+	if c.MachineEngine == "" {
+		switch {
+		case c.Engine != EngineAI:
+			c.MachineEngine = c.Engine
+		case c.TranslateOnlyEngine != EngineAI:
+			c.MachineEngine = c.TranslateOnlyEngine
+		case len(CleanKeys(c.DeepLKeys)) > 0:
+			c.MachineEngine = EngineDeepL
+		}
+	}
+}
+
+// ActiveEngine is what translates in the display mode in use: "ai" or a
+// translation engine.
+func (c *Config) ActiveEngine() string {
+	if c.TranslateOnly() {
+		return normalizeEngine(c.TranslateOnlyEngine)
+	}
+	return normalizeEngine(c.Engine)
+}
+
+// SetActiveEngine sets what translates in the display mode in use, and keeps
+// an engine as the one picked last.
+func (c *Config) SetActiveEngine(id string) {
+	id = normalizeEngine(id)
+	if c.TranslateOnly() {
+		c.TranslateOnlyEngine = id
+	} else {
+		c.Engine = id
+	}
+	if id != EngineAI {
+		c.MachineEngine = id
+	}
+}
+
+// UsesMachine reports whether a translation engine translates in the mode in
+// use, the model at most analysing.
+func (c *Config) UsesMachine() bool { return c.ActiveEngine() != EngineAI }
+
+// UseDeepL reports whether DeepL translates in the mode in use.
+func (c *Config) UseDeepL() bool { return c.ActiveEngine() == EngineDeepL }
+
+// AnyDeepL reports whether DeepL translates in either mode, so its usage is
+// worth reading.
+func (c *Config) AnyDeepL() bool {
+	return normalizeEngine(c.Engine) == EngineDeepL || normalizeEngine(c.TranslateOnlyEngine) == EngineDeepL
+}
+
+// BingTTS reports whether Bing's voices read aloud.
+func (c *Config) BingTTS() bool { return c.TTS == TTSBing }
+
+// Voice is the Bing voice to read with.
+func (c *Config) Voice() string {
+	if v := strings.TrimSpace(c.TTSVoice); v != "" {
+		return v
+	}
+	return DefaultBingVoice
+}
+
+func clampRate(r int) int {
+	if r < -50 {
+		return -50
+	}
+	if r > 50 {
+		return 50
+	}
+	return r
+}
 
 // TranslateOnly reports whether the display mode wants the translation
 // alone, with no grammar asked for or shown.

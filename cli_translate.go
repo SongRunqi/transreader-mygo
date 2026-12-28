@@ -61,7 +61,7 @@ func cmdTranslate(c *cliContext, args []string) (any, []string, error) {
 	noSave := fs.Bool("no-save", false, "do not add the translation to the history")
 	source := fs.String("source", "cli", "source app recorded with the history entry")
 	compact := fs.Bool("compact", false, "leave out the grammar tree")
-	engine := fs.String("engine", "", "ai or deepl (default: as set in the app)")
+	engine := fs.String("engine", "", "ai, google, bing or deepl (default: as set in the app for the mode)")
 	if err := c.parse(fs, args); err != nil {
 		return nil, nil, err
 	}
@@ -72,8 +72,8 @@ func cmdTranslate(c *cliContext, args []string) (any, []string, error) {
 	default:
 		return nil, nil, apperr.WithHint("usage", "--mode 只能是 translate 或 analyze", "")
 	}
-	if *engine != "" && *engine != config.EngineAI && *engine != config.EngineDeepL {
-		return nil, nil, apperr.WithHint("usage", "--engine 只能是 ai 或 deepl", "")
+	if *engine != "" && *engine != config.EngineAI && !config.IsMachineEngine(*engine) {
+		return nil, nil, apperr.WithHint("usage", "--engine 只能是 ai、google、bing 或 deepl", "")
 	}
 
 	text, err := readCLIText(fs.Args(), *file)
@@ -87,13 +87,13 @@ func cmdTranslate(c *cliContext, args []string) (any, []string, error) {
 	// windows look.
 	cfg.DisplayMode = config.NormalizeDisplayMode(*mode)
 	if *engine != "" {
-		cfg.Engine = *engine
+		cfg.SetActiveEngine(*engine)
 	}
 	switch {
 	case cfg.UseDeepL() && len(cfg.DeepLKeys) == 0:
 		return nil, nil, apperr.WithHint("no_api_key", "未配置 DeepL API Key",
 			"在 TransReader 设置的「翻译引擎」里添加，或修改 "+config.Path())
-	case !cfg.UseDeepL() && cfg.APIKey() == "":
+	case !cfg.UsesMachine() && cfg.APIKey() == "":
 		return nil, nil, apperr.WithHint("no_api_key",
 			fmt.Sprintf("未配置 %s 的 API Key", cfg.ProviderInfo().Name),
 			"在 TransReader 设置里填写，或修改 "+config.Path())
@@ -129,17 +129,19 @@ func cmdTranslate(c *cliContext, args []string) (any, []string, error) {
 		"elapsedMs":  elapsed.Milliseconds(),
 		"sentences":  sentencesForCLI(sentences, *compact || cfg.TranslateOnly()),
 		"characters": len([]rune(text)),
-		"engine":     cfg.Engine,
+		"engine":     cfg.ActiveEngine(),
 		"mode":       cfg.DisplayMode,
 	}
-	if cfg.UseDeepL() {
+	if cfg.UsesMachine() {
 		if cfg.TranslateOnly() {
-			// DeepL alone translated: no model was asked.
+			// The engine alone translated: no model was asked.
 			data["provider"], data["model"] = "", ""
 		} else if !cfg.AIReady() {
 			data["provider"], data["model"] = "", ""
-			warnings = append(warnings, "AI 服务商未配置，只有 DeepL 译文，没有语法分析")
+			warnings = append(warnings, "AI 服务商未配置，只有"+config.EngineName(cfg.ActiveEngine())+"译文，没有语法分析")
 		}
+	}
+	if cfg.UseDeepL() {
 		uctx, ucancel := context.WithTimeout(context.Background(), 5*time.Second)
 		deeplKeys.refresh(uctx, client, cfg.DeepLKeys, 0)
 		ucancel()

@@ -131,7 +131,7 @@ func TestTranslateOnlyAsksTheModelForNoGrammar(t *testing.T) {
 
 	newFakeDeepL(t, map[string]int64{"a:fx": 1000})
 	calls.Store(0)
-	cfg.Engine = config.EngineDeepL
+	cfg.TranslateOnlyEngine = config.EngineDeepL
 	cfg.DeepLKeys = []string{"a:fx"}
 	var revised bool
 	err = translate(context.Background(), cfg, client, "Cats sleep. Dogs run.", func(u StreamUpdate) {
@@ -197,12 +197,12 @@ func TestSettingsDisplayModes(t *testing.T) {
 		t.Fatalf("分析 is not selected for an analyze config: %d", a.settingsForm.DisplayMode)
 	}
 	tt := ui.NewTester(a.view, 900, 700)
-	for _, want := range []string{"翻译", "分析", "语法树默认展开"} {
+	for _, want := range []string{"翻译 + 解析", "仅翻译", "谁来翻译", "全部 AI", "AI + 翻译引擎", "语法树默认展开"} {
 		if !tt.HasText(want) {
 			t.Errorf("missing %q in %q", want, tt.Texts())
 		}
 	}
-	for _, gone := range []string{"阅读模式", "分析模式"} {
+	for _, gone := range []string{"阅读模式", "分析模式", "分析"} {
 		if tt.HasText(gone) {
 			t.Errorf("the old mode %q still shows", gone)
 		}

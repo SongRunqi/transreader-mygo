@@ -92,7 +92,8 @@ func TestSettingsEngineAndFormat(t *testing.T) {
 	a.settingsForm = a.formFromConfig()
 	a.tab = tabSettings
 	a.settingsForm.Section = "engine"
-	a.settingsForm.Engine = 1
+	a.settingsForm.AnalyzeBy = 1
+	a.settingsForm.Machine = 2 // DeepL
 	a.settingsForm.DeepLKeys = []string{" key-one:fx ", "key-two", "key-two"}
 	a.settingsForm.Format = 1
 	a.commitSettings()
